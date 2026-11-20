@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Loader2, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { TrophyBook, ReaderSettings } from '@/types/trophy';
-import { getBookFromOpfs, saveBookToOpfs } from '@/lib/trophy/opfs';
+import { getBookFromOpfs, saveBookToOpfs, deleteBookFromOpfs } from '@/lib/trophy/opfs';
 import { isImagePublication } from '@/lib/trophy/detectPublicationType';
 import CbzReader from './CbzReader';
 import EpubReader from './EpubReader';
@@ -22,6 +22,28 @@ interface ReaderContainerProps {
   onToggleOffline?: () => Promise<boolean>;
 }
 
+async function isValidBookBinary(blob: Blob, book: TrophyBook): Promise<boolean> {
+  if (!blob || blob.size < 16) return false;
+  // If database knows the exact file_size and cached blob is truncated (< 95% of expected size), invalidate it
+  if (book.file_size && book.file_size > 1024 && blob.size < book.file_size * 0.95) {
+    return false;
+  }
+  try {
+    const headerBuf = await blob.slice(0, 8).arrayBuffer();
+    const b = new Uint8Array(headerBuf);
+    const isPdfMagic = b[0] === 0x25 && b[1] === 0x50 && b[2] === 0x44 && b[3] === 0x46; // %PDF
+    const isZipMagic = b[0] === 0x50 && b[1] === 0x4b; // PK
+    const isRarMagic = b[0] === 0x52 && b[1] === 0x61 && b[2] === 0x72 && b[3] === 0x21; // Rar!
+
+    if (book.format === 'pdf') return isPdfMagic;
+    if (book.format === 'epub') return isZipMagic;
+    if (book.format === 'cbz' || (book.format as any) === 'cbr') return isZipMagic || isRarMagic || isPdfMagic;
+    return isPdfMagic || isZipMagic || isRarMagic;
+  } catch {
+    return false;
+  }
+}
+
 export default function ReaderContainer({
   book,
   onClose,
@@ -35,8 +57,8 @@ export default function ReaderContainer({
   const [loadingFile, setLoadingFile] = useState(true);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isImagePub, setIsImagePub] = useState<boolean>(() => {
+    if (book.format === 'pdf') return false;
     if (book.format === 'cbz' || (book.format as any) === 'cbr') return true;
-    if (book.medium === 'manga' || book.medium === 'comic') return true;
     return false;
   });
   const [downloadProgress, setDownloadProgress] = useState<{
@@ -127,7 +149,7 @@ export default function ReaderContainer({
     });
   }, [resetHudTimer]);
 
-  // Load Book Data: Check OPFS first, then Stream from Cloudflare R2
+  // Load Book Data: Check OPFS first (with binary integrity validation), then Stream from Cloudflare R2
   useEffect(() => {
     let isCancelled = false;
     const abortController = new AbortController();
@@ -138,38 +160,56 @@ export default function ReaderContainer({
       setDownloadProgress(null);
 
       try {
-        // 1. Try local OPFS cache
-        const localBlob = await getBookFromOpfs(book.id);
-        if (localBlob && !isCancelled) {
-          const isImg = await isImagePublication(localBlob, book);
-          if (!isCancelled) {
-            setIsImagePub(isImg);
-            setFileBlob(localBlob);
-            setLoadingFile(false);
-            resetHudTimer();
+        // 1. Try local OPFS cache (unless explicitly retrying after error)
+        if (retryTrigger === 0) {
+          const localBlob = await getBookFromOpfs(book.id);
+          if (localBlob && !isCancelled) {
+            const validCached = await isValidBookBinary(localBlob, book);
+            if (validCached) {
+              const isImg = await isImagePublication(localBlob, book);
+              if (!isCancelled) {
+                setIsImagePub(isImg);
+                setFileBlob(localBlob);
+                setLoadingFile(false);
+                resetHudTimer();
+              }
+              return;
+            } else {
+              console.warn('[ReaderContainer] Evicting invalid or truncated OPFS cache for:', book.title);
+              await deleteBookFromOpfs(book.id).catch(() => {});
+            }
           }
-          return;
+        } else {
+          await deleteBookFromOpfs(book.id).catch(() => {});
         }
 
-        // 2. Fetch presigned streaming URL
+        // 2. Fetch presigned streaming URL (with API fallback)
         let streamUrl: string | null = null;
         try {
           const { getPresignedDownloadUrl } = await import('@/lib/trophy/s3');
           streamUrl = await getPresignedDownloadUrl(book.file_key, 86400);
         } catch (s3Err) {
-          console.warn('[ReaderContainer] Client presigning fallback attempt:', s3Err);
+          console.warn('[ReaderContainer] Client presigning fallback to API route:', s3Err);
+          const apiRes = await fetch('/api/trophy/stream-url', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fileKey: book.file_key, expiresInSeconds: 86400 }),
+          });
+          if (apiRes.ok) {
+            const data = await apiRes.json();
+            streamUrl = data.streamUrl || null;
+          }
         }
 
         if (!streamUrl) {
           throw new Error('Failed to generate streaming URL for this title.');
         }
 
-        // 30s connection / 120s stream timeout
+        // 180s stream timeout for large graphic novels / omnibuses
         const timeoutId = setTimeout(() => {
           abortController.abort();
-        }, 120000);
+        }, 180000);
 
-        const startTime = Date.now();
         const fileResponse = await fetch(streamUrl, {
           signal: abortController.signal,
         });
@@ -180,88 +220,15 @@ export default function ReaderContainer({
         }
 
         const contentLengthHeader = fileResponse.headers.get('content-length');
-        const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : 0;
+        const totalBytes = contentLengthHeader ? parseInt(contentLengthHeader, 10) : (book.file_size || 0);
         const contentType = fileResponse.headers.get('content-type') || 'application/octet-stream';
 
         let blob: Blob;
 
-        if (!fileResponse.body || totalBytes === 0) {
+        if (!fileResponse.body) {
           blob = await fileResponse.blob();
-        } else if (totalBytes >= 30 * 1024 * 1024) {
-          // Large file optimization: 4 parallel range streams to maximize bandwidth utilization
-          const numWorkers = 4;
-          const chunkSize = Math.ceil(totalBytes / numWorkers);
-          let loadedBytes = 0;
-          let lastProgressUpdate = Date.now();
-          let lastLoaded = 0;
-          let rollingSpeedMb = '0.0';
-
-          const workerPromises = Array.from({ length: numWorkers }, async (_, workerIdx) => {
-            const rangeStart = workerIdx * chunkSize;
-            const rangeEnd = Math.min((workerIdx + 1) * chunkSize - 1, totalBytes - 1);
-            if (rangeStart > rangeEnd) return new Uint8Array(0);
-
-            const rangeRes = await fetch(streamUrl, {
-              headers: { Range: `bytes=${rangeStart}-${rangeEnd}` },
-              signal: abortController.signal,
-            });
-
-            if (!rangeRes.ok || !rangeRes.body) {
-              const buf = await rangeRes.arrayBuffer();
-              loadedBytes += buf.byteLength;
-              return new Uint8Array(buf);
-            }
-
-            const rReader = rangeRes.body.getReader();
-            const rChunks: Uint8Array[] = [];
-
-            while (true) {
-              const { done, value } = await rReader.read();
-              if (done) break;
-              if (isCancelled) {
-                rReader.cancel();
-                return new Uint8Array(0);
-              }
-              rChunks.push(value);
-              loadedBytes += value.length;
-
-              const now = Date.now();
-              const timeDeltaSec = (now - lastProgressUpdate) / 1000;
-              if (timeDeltaSec > 0.25 || loadedBytes === totalBytes) {
-                if (timeDeltaSec > 0) {
-                  const bytesDelta = loadedBytes - lastLoaded;
-                  rollingSpeedMb = (bytesDelta / timeDeltaSec / (1024 * 1024)).toFixed(1);
-                  lastLoaded = loadedBytes;
-                  lastProgressUpdate = now;
-                }
-
-                const percent = Math.min(100, Math.round((loadedBytes / totalBytes) * 100));
-                const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
-                const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-
-                setDownloadProgress({
-                  percent,
-                  loadedMb,
-                  totalMb,
-                  speedMb: `${rollingSpeedMb} MB/s`,
-                });
-              }
-            }
-
-            const workerTotal = rChunks.reduce((acc, c) => acc + c.length, 0);
-            const mergedWorker = new Uint8Array(workerTotal);
-            let offset = 0;
-            for (const chunk of rChunks) {
-              mergedWorker.set(chunk, offset);
-              offset += chunk.length;
-            }
-            return mergedWorker;
-          });
-
-          const workerBuffers = await Promise.all(workerPromises);
-          blob = new Blob(workerBuffers, { type: contentType });
         } else {
-          // Standard single-stream for smaller files (< 30 MB)
+          // Clean single-stream HTTP/2 & HTTP/3 reader with live progress telemetry
           const reader = fileResponse.body.getReader();
           const chunks: BlobPart[] = [];
           let loadedBytes = 0;
@@ -274,6 +241,7 @@ export default function ReaderContainer({
             if (done) break;
             if (isCancelled) {
               reader.cancel();
+              clearTimeout(timeoutId);
               return;
             }
 
@@ -282,7 +250,7 @@ export default function ReaderContainer({
 
             const now = Date.now();
             const timeDeltaSec = (now - lastProgressUpdate) / 1000;
-            if (timeDeltaSec > 0.25 || loadedBytes === totalBytes) {
+            if (timeDeltaSec > 0.2 || (totalBytes > 0 && loadedBytes >= totalBytes)) {
               if (timeDeltaSec > 0) {
                 const bytesDelta = loadedBytes - lastLoaded;
                 rollingSpeedMb = (bytesDelta / timeDeltaSec / (1024 * 1024)).toFixed(1);
@@ -292,7 +260,7 @@ export default function ReaderContainer({
 
               const percent = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : 0;
               const loadedMb = (loadedBytes / (1024 * 1024)).toFixed(1);
-              const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+              const totalMb = totalBytes > 0 ? (totalBytes / (1024 * 1024)).toFixed(1) : '?';
 
               setDownloadProgress({
                 percent,
@@ -309,6 +277,11 @@ export default function ReaderContainer({
         clearTimeout(timeoutId);
 
         if (!isCancelled) {
+          const validDownloaded = await isValidBookBinary(blob, book);
+          if (!validDownloaded) {
+            throw new Error('Downloaded file archive appears incomplete or corrupted. Please click Retry Download.');
+          }
+
           const isImg = await isImagePublication(blob, book);
           if (!isCancelled) {
             setIsImagePub(isImg);
@@ -316,7 +289,7 @@ export default function ReaderContainer({
             setLoadingFile(false);
             resetHudTimer();
 
-            // Save to OPFS for instant subsequent opens (deferred to prioritize initial reader render)
+            // Save validated binary to OPFS for instant subsequent opens
             setTimeout(() => {
               saveBookToOpfs(book.id, blob).catch((e) => {
                 console.warn('[ReaderContainer] Could not persist to OPFS cache:', e);
@@ -513,20 +486,27 @@ export default function ReaderContainer({
         </div>
       )}
 
-      {/* Active Reader */}
+      {/* Active Reader (Strictly Mutually Exclusive by Format) */}
       {!loadingFile && !fileError && fileBlob && (
         <div className="w-full h-full relative overflow-hidden [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-          {(book.format === 'cbz' || isImagePub) && (
-            <CbzReader
+          {book.format === 'pdf' ? (
+            <PdfReader
               fileBlob={fileBlob}
               currentPage={currentPage}
               onPageChange={handlePageChange}
               onToggleHUD={toggleHUD}
               settings={effectiveSettings}
             />
-          )}
-
-          {!isImagePub && book.format === 'epub' && (
+          ) : book.format === 'cbz' || (book.format as any) === 'cbr' || isImagePub ? (
+            <CbzReader
+              fileBlob={fileBlob}
+              currentPage={currentPage}
+              onPageChange={handlePageChange}
+              onToggleHUD={toggleHUD}
+              settings={effectiveSettings}
+              onFallbackToEpub={book.format === 'epub' ? () => setIsImagePub(false) : undefined}
+            />
+          ) : (
             <EpubReader
               fileBlob={fileBlob}
               initialCfi={book.progress?.current_cfi}
@@ -536,16 +516,6 @@ export default function ReaderContainer({
               onToggleHUD={toggleHUD}
               settings={effectiveSettings}
               bookMedium={book.medium}
-            />
-          )}
-
-          {book.format === 'pdf' && (
-            <PdfReader
-              fileBlob={fileBlob}
-              currentPage={currentPage}
-              onPageChange={handlePageChange}
-              onToggleHUD={toggleHUD}
-              settings={effectiveSettings}
             />
           )}
         </div>

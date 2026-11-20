@@ -13,6 +13,7 @@ interface CbzReaderProps {
   onPageChange: (page: number, totalPages: number) => void;
   onToggleHUD: () => void;
   settings: ReaderSettings;
+  onFallbackToEpub?: () => void;
 }
 
 const IMAGE_EXTENSIONS = /\.(jpe?g|png|webp|gif|svg|avif|bmp)$/i;
@@ -33,6 +34,7 @@ export default function CbzReader({
   onPageChange,
   onToggleHUD,
   settings,
+  onFallbackToEpub,
 }: CbzReaderProps) {
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -117,6 +119,11 @@ export default function CbzReader({
 
         if (isEpub) {
           imageEntries = await extractEpubImageEntries(loadedZip);
+          // If an EPUB has almost no full-page images (e.g., only a cover), hand off to reflowable EpubReader
+          if (imageEntries.length < 3 && onFallbackToEpub) {
+            onFallbackToEpub();
+            return;
+          }
         }
 
         // Standard CBZ or EPUB fallback if spine extraction did not locate images
@@ -134,20 +141,19 @@ export default function CbzReader({
             }
           });
 
-          // Natural alphanumeric sort (page1.jpg, page2.jpg, ... page10.jpg)
+          // Natural alphanumeric sort (page1.jpg, page2.jpg, ... page10.jpg) for standard CBZ archives
           imageEntries.sort((a, b) =>
             a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
           );
         }
 
         if (imageEntries.length === 0) {
+          if (onFallbackToEpub) {
+            onFallbackToEpub();
+            return;
+          }
           throw new Error('No images found inside the publication archive.');
         }
-
-        // Natural alphanumeric sort (page1.jpg, page2.jpg, ... page10.jpg)
-        imageEntries.sort((a, b) =>
-          a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
-        );
 
         if (!isCancelled) {
           zipEntriesRef.current = imageEntries;
@@ -159,6 +165,10 @@ export default function CbzReader({
         }
       } catch (err: any) {
         if (!isCancelled) {
+          if (onFallbackToEpub) {
+            onFallbackToEpub();
+            return;
+          }
           setError(err.message || 'Failed to read publication file.');
           setInitialLoading(false);
         }

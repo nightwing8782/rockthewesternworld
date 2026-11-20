@@ -1,40 +1,54 @@
 import JSZip from 'jszip';
 import { TrophyBook } from '@/types/trophy';
-import { isMangaBook, isComicBook } from '@/lib/trophy/sectorClassifier';
 import { IMAGE_EXTENSIONS } from './epubImageExtractor';
 
 /**
  * Checks whether a publication should be rendered using the native image spread engine (CbzReader)
- * rather than ePub.js reflowable text engine.
+ * rather than ePub.js reflowable text engine or PdfReader.
  *
  * Criteria:
- * 1. CBZ / CBR archive formats
- * 2. Medium explicitly set to 'manga' or 'comic'
- * 3. Title / series classifier matches known manga (e.g. Blue Period, A Condition Called Love, RTL)
- * 4. EPUB metadata specifies pre-paginated fixed layout
- * 5. EPUB spine / archive consists primarily of full-page images / SVGs
+ * 1. PDFs ALWAYS return false (must be rendered by PdfReader).
+ * 2. CBZ / CBR archive formats return true.
+ * 3. EPUBs are inspected structurally:
+ *    - Returns true if OPF metadata/spine explicitly declares `pre-paginated` fixed-layout.
+ *    - Returns true ONLY if spine XHTML items are image wrappers with minimal prose text
+ *      (prevents illustrated Cookbooks, Reference books, and prose Novels from being misrouted to CbzReader).
  */
 export async function isImagePublication(fileBlob: Blob, book: TrophyBook): Promise<boolean> {
-  // Format check
+  // 1. PDFs must ALWAYS use PdfReader, never CbzReader
+  if (book.format === 'pdf') {
+    return false;
+  }
+
+  // Check magic bytes for %PDF header just in case format metadata was mislabeled
+  try {
+    if (fileBlob && fileBlob.size >= 4) {
+      const headerBuf = await fileBlob.slice(0, 4).arrayBuffer();
+      const headerBytes = new Uint8Array(headerBuf);
+      // '%PDF' = 0x25 0x50 0x44 0x46
+      if (
+        headerBytes[0] === 0x25 &&
+        headerBytes[1] === 0x50 &&
+        headerBytes[2] === 0x44 &&
+        headerBytes[3] === 0x46
+      ) {
+        return false;
+      }
+    }
+  } catch {}
+
+  // 2. Native comic archive formats
   if (book.format === 'cbz' || (book.format as any) === 'cbr') {
     return true;
   }
 
-  // Fast path: Database metadata & sector classifier
-  if (book.medium === 'manga' || book.medium === 'comic') {
-    return true;
-  }
-  if (isMangaBook(book) || isComicBook(book)) {
-    return true;
-  }
-
-  // Inspection check for EPUB files
+  // 3. Structural inspection for EPUB files
   if (book.format === 'epub') {
     try {
       const zip = new JSZip();
       const loadedZip = await zip.loadAsync(fileBlob);
 
-      // Check OPF metadata
+      // Locate OPF file
       let opfPath = '';
       const containerFile = loadedZip.file('META-INF/container.xml');
       if (containerFile) {
@@ -53,27 +67,69 @@ export async function isImagePublication(fileBlob: Blob, book: TrophyBook): Prom
           const opfXml = await opfFile.async('text');
           const lowerXml = opfXml.toLowerCase();
 
-          // Check fixed-layout / pre-paginated
+          // Explicit EPUB 3 fixed-layout / pre-paginated declaration in metadata or spine
           if (
             lowerXml.includes('pre-paginated') ||
-            lowerXml.includes('rendition:layout-pre-paginated') ||
-            lowerXml.includes('layout="pre-paginated"') ||
-            lowerXml.includes('layout>pre-paginated') ||
-            lowerXml.includes('comic') ||
-            lowerXml.includes('manga')
+            lowerXml.includes('rendition:layout-pre-paginated')
           ) {
             return true;
           }
-
-          // Count images vs text files
-          const imageEntries = loadedZip.file(IMAGE_EXTENSIONS);
-          const xhtmlEntries = loadedZip.file(/\.(xhtml|html|htm)$/i);
-
-          // If the EPUB contains substantial images and images represent >= 60% of total pages, it's an image book
-          if (imageEntries.length >= 8 && imageEntries.length >= xhtmlEntries.length * 0.6) {
-            return true;
-          }
         }
+      }
+
+      // Inspect XHTML files in the archive to distinguish fixed-image manga/comics
+      // from prose novels, cookbooks, and reference books with illustrations
+      const xhtmlEntries = loadedZip.file(/\.(xhtml|html|htm)$/i);
+      const imageEntries = loadedZip.file(IMAGE_EXTENSIONS);
+
+      if (imageEntries.length < 5) {
+        return false;
+      }
+
+      if (xhtmlEntries.length > 0) {
+        // Sample up to 12 content XHTML files (skipping tiny cover/nav wrappers if there are many files)
+        const sampleCount = Math.min(12, xhtmlEntries.length);
+        const step = Math.max(1, Math.floor(xhtmlEntries.length / sampleCount));
+        let totalTextChars = 0;
+        let pagesWithImages = 0;
+        let sampledPages = 0;
+
+        for (let i = 0; i < xhtmlEntries.length && sampledPages < sampleCount; i += step) {
+          const rawHtml = await xhtmlEntries[i].async('text');
+          sampledPages++;
+
+          if (/<img\b|<image\b|<svg\b/i.test(rawHtml)) {
+            pagesWithImages++;
+          }
+
+          // Strip head, style, script, and all HTML tags to measure actual readable prose
+          const bodyOnly = rawHtml
+            .replace(/<head[\s\S]*?<\/head>/gi, '')
+            .replace(/<style[\s\S]*?<\/style>/gi, '')
+            .replace(/<script[\s\S]*?<\/script>/gi, '')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&[a-zA-Z0-9#]+;/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+
+          totalTextChars += bodyOnly.length;
+        }
+
+        const avgCharsPerPage = sampledPages > 0 ? totalTextChars / sampledPages : 0;
+
+        // If sampled XHTML chapters have substantial readable text (e.g. > 250 chars avg or > 1800 chars total),
+        // it is a reflowable prose/cookbook/reference book and MUST open in EpubReader.
+        if (avgCharsPerPage > 250 || totalTextChars > 1800) {
+          return false;
+        }
+
+        // If XHTML pages have minimal text AND most pages wrap an image, it's a manga/comic image EPUB
+        if (pagesWithImages >= sampledPages * 0.6 && imageEntries.length >= 8) {
+          return true;
+        }
+      } else if (imageEntries.length >= 8) {
+        // Archive of pure images with no XHTML chapters
+        return true;
       }
     } catch (e) {
       console.warn('[detectPublicationType] Error inspecting EPUB archive:', e);
