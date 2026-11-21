@@ -30,76 +30,96 @@ const SECTORS: SectorDef[] = [
   {
     id: 'comic',
     sectorCode: 'SECTOR 01',
-    name: 'Comic Archives',
-    subtitle: 'Graphic Novels & Runs',
+    name: 'Comics & Graphic Novels',
+    subtitle: 'Western Runs & Anthologies',
     accentBg: 'bg-[#FF4757]',
     accentText: 'text-white',
     icon: '🦸',
-    description: 'The Complete Peanuts, Transformers IDW Universe, Hellboy, B.P.R.D., and Indie Classics.',
+    description: 'The Complete Peanuts, EC Comics Library, Love and Rockets, Transformers, Hellboy, B.P.R.D., and 2000 AD.',
   },
   {
     id: 'manga',
     sectorCode: 'SECTOR 02',
     name: 'Manga Sanctuary',
-    subtitle: 'RTL Japanese Runs',
+    subtitle: 'RTL Japanese Tankōbon',
     accentBg: 'bg-[#FF6B81]',
     accentText: 'text-white',
     icon: '⛩️',
-    description: 'The Drops of God, Space Brothers, Blue Period, Vinland Saga, and Japanese tankōbon series.',
+    description: 'The Drops of God, Space Brothers, Lone Wolf and Cub, Vinland Saga, Blue Period, and Witch Hat Atelier.',
+  },
+  {
+    id: 'cookbook',
+    sectorCode: 'SECTOR 03',
+    name: 'Cookbooks & Food',
+    subtitle: 'Gastronomy & Culinary Arts',
+    accentBg: 'bg-[#FFA502]',
+    accentText: 'text-[#111827]',
+    icon: '🍳',
+    description: 'Williams-Sonoma Culinary Collection, Good Housekeeping, artisanal pasta, baking, and plant-based kitchens.',
   },
   {
     id: 'reference',
-    sectorCode: 'SECTOR 03',
-    name: '101 Reference Stacks',
+    sectorCode: 'SECTOR 04',
+    name: '101 & Reference Guides',
     subtitle: 'Compendiums & Handbooks',
     accentBg: 'bg-[#2ED573]',
     accentText: 'text-[#111827]',
     icon: '🛠️',
-    description: 'Adams Media 101 Guides, practical technical skills, data engineering, and fundamentals.',
-  },
-  {
-    id: 'cookbook',
-    sectorCode: 'SECTOR 04',
-    name: 'The Culinary Vault',
-    subtitle: 'Gastronomy & Technique',
-    accentBg: 'bg-[#FFA502]',
-    accentText: 'text-[#111827]',
-    icon: '🍳',
-    description: 'Williams-Sonoma Collection, The Food Lab, artisanal baking, and culinary masterclasses.',
+    description: 'Adams 101 Reference Series, For Dummies guides, photography, gardening, maps, and outdoor skills.',
   },
   {
     id: 'wellness',
     sectorCode: 'SECTOR 05',
-    name: 'Wellness & Living',
+    name: 'Wellness & Mindfulness',
     subtitle: 'Protocols & Mindset',
     accentBg: 'bg-[#1E90FF]',
     accentText: 'text-white',
     icon: '🧘',
-    description: 'Dr. Faith Harper 5-Minute Therapy, mindfulness frameworks, and daily health routines.',
-  },
-  {
-    id: 'novel',
-    sectorCode: 'SECTOR 06',
-    name: 'Novels & Prose',
-    subtitle: 'Fiction & Longform',
-    accentBg: 'bg-[#2F3542]',
-    accentText: 'text-white',
-    icon: '📜',
-    description: 'Longform typographic literature, classic essays, and reflowable prose in EPUB format.',
+    description: 'Dr. Faith Harper 5-Minute Therapy Series, meditation, digital detox, and mindful living routines.',
   },
   {
     id: 'writing',
-    sectorCode: 'SECTOR 07',
+    sectorCode: 'SECTOR 06',
     name: 'Writing & Craft',
     subtitle: 'Dramaturgy & Story',
     accentBg: 'bg-[#ED4C67]',
     accentText: 'text-white',
     icon: '✍️',
-    description: 'Screenwriting structure, novel writing masterclasses, and publication guides.',
+    description: 'Screenwriting structure, creative writing masterclasses, grammar guides, and the writer’s craft.',
+  },
+  {
+    id: 'tech',
+    sectorCode: 'SECTOR 07',
+    name: 'Tech & Programming',
+    subtitle: 'Computer Science & Data',
+    accentBg: 'bg-[#00D2D3]',
+    accentText: 'text-[#111827]',
+    icon: '💻',
+    description: 'Deep Learning from Scratch, Data Science, Clojure, Haskell, Erlang, C++, F#, and Streaming Systems.',
+  },
+  {
+    id: 'trivia',
+    sectorCode: 'SECTOR 08',
+    name: 'Trivia & Curiosities',
+    subtitle: 'Factbooks & History',
+    accentBg: 'bg-[#FECA57]',
+    accentText: 'text-[#111827]',
+    icon: '🧩',
+    description: 'The Ultimate Book of Trivia, Your Brain on Facts, Any Last Words, Flip Side of History, and movie quotes.',
+  },
+  {
+    id: 'novel',
+    sectorCode: 'SECTOR 09',
+    name: 'Novels & Literature',
+    subtitle: 'Fiction, Prose & Poetry',
+    accentBg: 'bg-[#2F3542]',
+    accentText: 'text-white',
+    icon: '📜',
+    description: 'Hellboy Prose Novels, All the Birds in the Sky, Rumi poetry collections, and literary fiction.',
   },
   {
     id: 'periodical',
-    sectorCode: 'SECTOR 08',
+    sectorCode: 'SECTOR 10',
     name: 'Periodicals & Essays',
     subtitle: 'PanelxPanel & Studies',
     accentBg: 'bg-[#A55EEA]',
@@ -109,7 +129,7 @@ const SECTORS: SectorDef[] = [
   },
   {
     id: 'favorites',
-    sectorCode: 'SECTOR 09',
+    sectorCode: 'SECTOR 11',
     name: 'Trophy Hall of Fame',
     subtitle: 'Starred Masterpieces',
     accentBg: 'bg-[#FFDE59]',
@@ -212,8 +232,14 @@ export default function WatchtowerSectorsGrid({
       if (filterId === 'cookbook') {
         return book.medium === 'cookbook' || (book.tags || []).includes('cookbook');
       }
+      if (filterId === 'tech') {
+        return book.medium === 'tech' || (book.tags || []).includes('tech');
+      }
       if (filterId === 'reference') {
         return book.medium === 'reference' || (book.tags || []).includes('reference');
+      }
+      if (filterId === 'trivia') {
+        return book.medium === 'trivia' || (book.tags || []).includes('trivia');
       }
       if (filterId === 'wellness') {
         return book.medium === 'wellness' || (book.tags || []).includes('wellness');
@@ -248,7 +274,7 @@ export default function WatchtowerSectorsGrid({
     return { total, completed, sampleBooks };
   };
 
-  const primarySectors = SECTORS.slice(0, 8);
+  const primarySectors = SECTORS.slice(0, 10);
   const hallOfFameStats = getSectorStats('favorites');
   const hofPercentDone =
     hallOfFameStats.total > 0

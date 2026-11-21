@@ -85,7 +85,7 @@ export function useTrophyLibrary(user: any) {
   const [books, setBooks] = useState<TrophyBook[]>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const cached = localStorage.getItem('rww_trophy_cached_books');
+        const cached = localStorage.getItem('rww_trophy_cached_books_v3');
         if (cached) return JSON.parse(cached);
       } catch {}
     }
@@ -95,7 +95,7 @@ export function useTrophyLibrary(user: any) {
   const [isLoading, setIsLoading] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       try {
-        const cached = localStorage.getItem('rww_trophy_cached_books');
+        const cached = localStorage.getItem('rww_trophy_cached_books_v3');
         if (cached && JSON.parse(cached).length > 0) return false;
       } catch {}
     }
@@ -261,7 +261,8 @@ export function useTrophyLibrary(user: any) {
 
         try {
           if (typeof window !== 'undefined') {
-            localStorage.setItem('rww_trophy_cached_books', JSON.stringify(hydrated));
+            localStorage.removeItem('rww_trophy_cached_books');
+            localStorage.setItem('rww_trophy_cached_books_v3', JSON.stringify(hydrated));
           }
         } catch {}
       }
@@ -627,9 +628,17 @@ export function useTrophyLibrary(user: any) {
           const isCookbook = book.medium === 'cookbook' || (book.tags || []).includes('cookbook');
           if (!isCookbook) return false;
         }
+        if (filter === 'tech') {
+          const isTech = book.medium === 'tech' || (book.tags || []).includes('tech');
+          if (!isTech) return false;
+        }
         if (filter === 'reference') {
           const isRef = book.medium === 'reference' || (book.tags || []).includes('reference');
           if (!isRef) return false;
+        }
+        if (filter === 'trivia') {
+          const isTrivia = book.medium === 'trivia' || (book.tags || []).includes('trivia');
+          if (!isTrivia) return false;
         }
         if (filter === 'wellness') {
           const isWellness = book.medium === 'wellness' || (book.tags || []).includes('wellness');
@@ -711,13 +720,16 @@ export function useTrophyLibrary(user: any) {
       } else if (groupBy === 'medium') {
         const mediumLabels: Record<string, string> = {
           comic: 'Comics & Graphic Novels',
-          manga: 'Manga (RTL)',
-          cookbook: 'Cookbooks & Culinary',
-          reference: 'Reference & 101 Guides',
-          wellness: 'Wellness, Habits & Life',
-          writing: 'Writing & Creative Craft',
-          magazine: 'Periodicals & Magazines',
-          novel: 'Prose, Fiction & Essays',
+          manga: 'Manga Sanctuary',
+          cookbook: 'Cookbooks & Food',
+          tech: 'Tech & Programming',
+          reference: '101 & Reference Guides',
+          trivia: 'Trivia & Curiosities',
+          wellness: 'Wellness & Mindfulness',
+          writing: 'Writing & Craft',
+          periodical: 'Periodicals & Essays',
+          magazine: 'Periodicals & Essays',
+          novel: 'Novels & Literature',
         };
         const medKey = String(book.medium || (book.format === 'cbz' ? 'comic' : book.format === 'epub' ? 'novel' : 'comic')).toLowerCase();
         const mName = mediumLabels[medKey] || 'General Books';
@@ -744,18 +756,26 @@ export function useTrophyLibrary(user: any) {
         }
         groupMap.get(authName)!.push(book);
       } else {
-        // Default: Series
-        const sName = (book.series && typeof book.series === 'string' ? book.series.trim() : '') || 'Standalone';
-        if (!groupMap.has(sName)) {
-          groupMap.set(sName, []);
+        // Default: Series — never collapse unrelated 'Standalone' books into a single giant pile
+        const rawSeries = book.series && typeof book.series === 'string' ? book.series.trim() : '';
+        if (!rawSeries || rawSeries.toLowerCase() === 'standalone') {
+          const singleKey = `__standalone__${book.id}`;
+          groupMap.set(singleKey, [book]);
+        } else {
+          if (!groupMap.has(rawSeries)) {
+            groupMap.set(rawSeries, []);
+          }
+          groupMap.get(rawSeries)!.push(book);
         }
-        groupMap.get(sName)!.push(book);
       }
     });
 
     const groups: SeriesGroup[] = [];
 
-    groupMap.forEach((sBooks, seriesName) => {
+    groupMap.forEach((sBooks, rawGroupKey) => {
+      const seriesName = rawGroupKey.startsWith('__standalone__')
+        ? sBooks[0]?.title || 'Standalone'
+        : rawGroupKey;
       // Sort issues/items ascending
       sBooks.sort((a, b) => (Number(a.issue_number) || 1) - (Number(b.issue_number) || 1));
       const totalIssues = sBooks.length;

@@ -561,14 +561,16 @@ export default function MetadataModal({
                   }}
                   className="w-full px-3 py-2 bg-white border-2 border-[#111827] rounded-xl text-xs font-bold text-[#111827] focus:outline-none focus:ring-2 focus:ring-[#FFDE59] shadow-[2px_2px_0_#111827] uppercase cursor-pointer"
                 >
-                  <option value="comic">🦸 Comic / Graphic Novel</option>
+                  <option value="comic">🦸 Comics &amp; Graphic Novels</option>
                   <option value="manga">⛩️ Manga (RTL)</option>
-                  <option value="cookbook">🍳 Cookbook / Culinary</option>
-                  <option value="reference">🛠️ Reference / 101s</option>
-                  <option value="wellness">🧘 Wellness & Habits</option>
-                  <option value="writing">✍️ Writing & Screenplay</option>
-                  <option value="magazine">📰 Periodical / Magazine</option>
-                  <option value="novel">📖 Prose & Fiction</option>
+                  <option value="cookbook">🍳 Cookbooks &amp; Food</option>
+                  <option value="reference">🛠️ 101 &amp; Reference Guides</option>
+                  <option value="wellness">🧘 Wellness &amp; Mindfulness</option>
+                  <option value="writing">✍️ Writing &amp; Craft</option>
+                  <option value="tech">💻 Tech &amp; Programming</option>
+                  <option value="trivia">🧩 Trivia &amp; Curiosities</option>
+                  <option value="novel">📜 Novels &amp; Literature</option>
+                  <option value="periodical">📰 Periodicals &amp; Essays</option>
                 </select>
               </div>
 

@@ -40,7 +40,6 @@ const KNOWN_MANGA_PATTERNS = [
   /komi/i,
   /dorohedoro/i,
   /golden\s*kamuy/i,
-  /kingdom/i,
   /blue\s*lock/i,
   /blue\s*period/i,
   /dragon\s*ball/i,
@@ -70,15 +69,29 @@ const KNOWN_MANGA_PATTERNS = [
   /seinen/i,
   /shojo/i,
   /josei/i,
-  /manga/i,
 ];
+
+const EXPLICIT_NON_MANGA_MEDIUMS = new Set([
+  'comic',
+  'cookbook',
+  'tech',
+  'reference',
+  'trivia',
+  'wellness',
+  'writing',
+  'novel',
+  'periodical',
+  'magazine',
+]);
 
 /**
  * Checks whether a book belongs to Manga Sanctuary.
- * Independent grouping: Manga covers Japanese RTL series, tankobon runs, or tagged manga.
  */
 export function isMangaBook(book: Partial<TrophyBook>): boolean {
   if (book.medium === 'manga') return true;
+  if (book.medium && EXPLICIT_NON_MANGA_MEDIUMS.has(String(book.medium).toLowerCase())) {
+    return false;
+  }
   if (Array.isArray(book.tags) && book.tags.some((t) => typeof t === 'string' && t.toLowerCase() === 'manga')) return true;
   if (book.reading_direction === 'rtl') return true;
 
@@ -100,21 +113,21 @@ export function isMangaBook(book: Partial<TrophyBook>): boolean {
 
 /**
  * Checks whether a book belongs to Comic Archives.
- * Independent grouping: Western comics, floppies, graphic novels.
- * Explicitly excludes Manga, Cookbooks, Reference, Wellness, Magazines, and Novels.
+ * Explicitly excludes Manga, Cookbooks, Tech, Reference, Trivia, Wellness, Writing, Magazines, and Novels.
  */
 export function isComicBook(book: Partial<TrophyBook>): boolean {
-  // Exclude all other specific mediums first
+  if (book.medium === 'comic') return true;
   if (isMangaBook(book)) return false;
   if (book.medium === 'cookbook' || (book.tags || []).includes('cookbook')) return false;
+  if (book.medium === 'tech' || (book.tags || []).includes('tech')) return false;
   if (book.medium === 'reference' || (book.tags || []).includes('reference')) return false;
+  if (book.medium === 'trivia' || (book.tags || []).includes('trivia')) return false;
   if (book.medium === 'wellness' || (book.tags || []).includes('wellness')) return false;
   if (book.medium === 'writing' || (book.tags || []).includes('writing')) return false;
   if (book.medium === 'periodical' || book.medium === 'magazine' || (book.tags || []).includes('magazine')) return false;
   if (book.medium === 'novel') return false;
 
   return (
-    book.medium === 'comic' ||
     book.format === 'cbz' ||
     (book.format as any) === 'cbr' ||
     (Array.isArray(book.tags) && book.tags.some((t) => typeof t === 'string' && t.toLowerCase() === 'comic'))
@@ -125,8 +138,11 @@ export function isComicBook(book: Partial<TrophyBook>): boolean {
  * Categorize a book into its primary Watchtower Sector
  */
 export function getBookSector(book: Partial<TrophyBook>): FilterCategory {
+  if (book.medium === 'comic') return 'comic';
   if (book.medium === 'manga' || isMangaBook(book)) return 'manga';
   if (book.medium === 'cookbook' || (book.tags || []).includes('cookbook')) return 'cookbook';
+  if (book.medium === 'tech' || (book.tags || []).includes('tech')) return 'tech';
+  if (book.medium === 'trivia' || (book.tags || []).includes('trivia')) return 'trivia';
   if (book.medium === 'reference' || (book.tags || []).includes('reference')) return 'reference';
   if (book.medium === 'wellness' || (book.tags || []).includes('wellness')) return 'wellness';
   if (book.medium === 'writing' || (book.tags || []).includes('writing')) return 'writing';
