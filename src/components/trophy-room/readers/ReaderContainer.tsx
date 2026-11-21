@@ -99,20 +99,17 @@ export default function ReaderContainer({
   useEffect(() => {
     const originalOverflow = document.documentElement.style.overflow;
     const originalBodyOverflow = document.body.style.overflow;
-    const originalTouchAction = document.body.style.touchAction;
     const originalOverscroll = (document.body.style as any).overscrollBehavior;
 
     document.documentElement.style.overflow = 'hidden';
     (document.documentElement.style as any).overscrollBehavior = 'none';
     document.body.style.overflow = 'hidden';
-    document.body.style.touchAction = 'none';
     (document.body.style as any).overscrollBehavior = 'none';
 
     return () => {
       document.documentElement.style.overflow = originalOverflow;
       (document.documentElement.style as any).overscrollBehavior = originalOverscroll;
       document.body.style.overflow = originalBodyOverflow;
-      document.body.style.touchAction = originalTouchAction;
       (document.body.style as any).overscrollBehavior = originalOverscroll;
     };
   }, []);
@@ -315,6 +312,7 @@ export default function ReaderContainer({
     return () => {
       isCancelled = true;
       abortController.abort();
+      setFileBlob(null);
       if (hudTimeoutRef.current) clearTimeout(hudTimeoutRef.current);
     };
   }, [book.id, book.file_key, retryTrigger, resetHudTimer]);
@@ -403,7 +401,7 @@ export default function ReaderContainer({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none touch-none overscroll-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden w-screen h-[100dvh]">
+    <div className="fixed inset-0 z-50 bg-black flex flex-col items-center justify-center overflow-hidden select-none overscroll-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden w-screen h-[100dvh]">
       {/* Top Edge Hover Rescue Zone for Desktop Mouse Navigation */}
       <div
         onMouseEnter={() => {

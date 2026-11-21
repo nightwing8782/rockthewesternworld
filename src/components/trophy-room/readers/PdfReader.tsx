@@ -56,7 +56,10 @@ export default function PdfReader({
     };
   }, []);
 
-  // Load PDF Document
+  // Load PDF Document with Explicit Worker & Memory Cleanup on Unmount
+  const pdfDocRef = useRef<any>(null);
+  const loadingTaskRef = useRef<any>(null);
+
   useEffect(() => {
     let isCancelled = false;
 
@@ -67,22 +70,51 @@ export default function PdfReader({
 
       try {
         const pdfjsLib = await import('pdfjs-dist');
-        const workerSrc = await getResilientWorkerSrc(pdfjsLib.version);
+        const workerSrc = getResilientWorkerSrc(pdfjsLib.version);
         pdfjsLib.GlobalWorkerOptions.workerSrc = workerSrc;
 
         const origin = typeof window !== 'undefined' ? window.location.origin : '';
         const arrayBuffer = await fileBlob.arrayBuffer();
-        const doc = await pdfjsLib.getDocument({
-          data: arrayBuffer,
+        if (isCancelled) return;
+
+        // Destroy any previous PDF instance before opening a new one
+        if (pdfDocRef.current) {
+          try {
+            await pdfDocRef.current.cleanup();
+            await pdfDocRef.current.destroy();
+          } catch {}
+          pdfDocRef.current = null;
+        }
+        if (loadingTaskRef.current) {
+          try {
+            await loadingTaskRef.current.destroy();
+          } catch {}
+          loadingTaskRef.current = null;
+        }
+
+        const loadingTask = pdfjsLib.getDocument({
+          data: new Uint8Array(arrayBuffer),
           cMapUrl: `${origin}/pdfjs/cmaps/`,
           cMapPacked: true,
           standardFontDataUrl: `${origin}/pdfjs/standard_fonts/`,
           wasmUrl: `${origin}/pdfjs/wasm/`,
           enableXfa: true,
           useSystemFonts: true,
-        }).promise;
+        });
+        loadingTaskRef.current = loadingTask;
 
-        if (isCancelled) return;
+        const doc = await loadingTask.promise;
+
+        if (isCancelled) {
+          try {
+            await (doc as any).cleanup();
+            await (doc as any).destroy();
+            await loadingTask.destroy();
+          } catch {}
+          return;
+        }
+
+        pdfDocRef.current = doc;
         setPdfDoc(doc);
         setNumPages(doc.numPages);
         onPageChange(Math.min(Math.max(1, currentPage), doc.numPages), doc.numPages);
@@ -99,8 +131,47 @@ export default function PdfReader({
     }
 
     loadPdf();
+
     return () => {
       isCancelled = true;
+      // Cancel active canvas render tasks
+      if (renderTask1Ref.current) {
+        try {
+          renderTask1Ref.current.cancel();
+        } catch {}
+        renderTask1Ref.current = null;
+      }
+      if (renderTask2Ref.current) {
+        try {
+          renderTask2Ref.current.cancel();
+        } catch {}
+        renderTask2Ref.current = null;
+      }
+      // Zero canvas backing buffers to free GPU/RAM immediately
+      if (canvasRef1.current) {
+        canvasRef1.current.width = 0;
+        canvasRef1.current.height = 0;
+      }
+      if (canvasRef2.current) {
+        canvasRef2.current.width = 0;
+        canvasRef2.current.height = 0;
+      }
+      // Destroy PDFDocumentProxy and worker loadingTask to release all memory
+      const docToDestroy = pdfDocRef.current;
+      pdfDocRef.current = null;
+      if (docToDestroy) {
+        try {
+          docToDestroy.cleanup();
+          docToDestroy.destroy();
+        } catch {}
+      }
+      const taskToDestroy = loadingTaskRef.current;
+      loadingTaskRef.current = null;
+      if (taskToDestroy) {
+        try {
+          taskToDestroy.destroy();
+        } catch {}
+      }
     };
   }, [fileBlob]);
 
@@ -136,7 +207,7 @@ export default function PdfReader({
   const renderTask1Ref = useRef<any>(null);
   const renderTask2Ref = useRef<any>(null);
 
-  // Render Page(s) on Canvas with High-DPI Retina Resolution
+  // Render Page(s) on Canvas with High-DPI Retina Resolution and Per-Page Memory Cleanup
   const renderCurrentPages = useCallback(async () => {
     if (!pdfDoc || !containerRef.current) return;
     setRendering(true);
@@ -164,7 +235,8 @@ export default function PdfReader({
       const targetWidth = isDualPage && !isSoloCover ? availableWidth / 2 - 8 : availableWidth;
       const targetHeight = availableHeight;
 
-      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 3) : 1;
+      // Cap DPR at 2.0 to prevent 9x RGBA canvas memory explosion on 3x screens
+      const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 1;
 
       // Render Left Page (or Single Page)
       if (spreadLeftPage && spreadLeftPage <= numPages) {
@@ -203,6 +275,10 @@ export default function PdfReader({
             await renderTask.promise;
           }
         }
+        // Release decoded page resources after painting to canvas
+        try {
+          p1.cleanup();
+        } catch {}
       }
 
       // Render Right Page if dual-mode active
@@ -240,6 +316,12 @@ export default function PdfReader({
           renderTask2Ref.current = renderTask;
           await renderTask.promise;
         }
+        try {
+          p2.cleanup();
+        } catch {}
+      } else if (canvasRef2.current) {
+        canvasRef2.current.width = 0;
+        canvasRef2.current.height = 0;
       }
     } catch (err: any) {
       if (err?.name !== 'RenderingCancelledException') {

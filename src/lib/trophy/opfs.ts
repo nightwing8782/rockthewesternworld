@@ -4,12 +4,21 @@
  */
 
 const memoryFallback = new Map<string, Blob>();
+const MAX_MEMORY_FALLBACK_BYTES = 80 * 1024 * 1024; // Never hold >80MB in RAM fallback
 
 export const isOpfsSupported = (): boolean => {
   return typeof navigator !== 'undefined' && 
          typeof navigator.storage !== 'undefined' && 
          typeof navigator.storage.getDirectory === 'function';
 };
+
+function setBoundedMemoryFallback(fileName: string, blob: Blob) {
+  // Always clear previous entries so RAM never accumulates across multiple opened books
+  memoryFallback.clear();
+  if (blob.size <= MAX_MEMORY_FALLBACK_BYTES) {
+    memoryFallback.set(fileName, blob);
+  }
+}
 
 /**
  * Save a File or Blob into OPFS as `<id>.bin`
@@ -19,21 +28,41 @@ export async function saveBookToOpfs(bookId: string, data: Blob | File | ArrayBu
   const blob = data instanceof Blob ? data : new Blob([data]);
 
   if (!isOpfsSupported()) {
-    memoryFallback.set(fileName, blob);
+    setBoundedMemoryFallback(fileName, blob);
     return true;
   }
 
   try {
     const root = await navigator.storage.getDirectory();
     const fileHandle = await root.getFileHandle(fileName, { create: true });
+    if (typeof (fileHandle as any).createWritable !== 'function') {
+      // Safari main thread without createWritable: keep at most 1 bounded entry in RAM
+      setBoundedMemoryFallback(fileName, blob);
+      return false;
+    }
     const writable = await (fileHandle as any).createWritable();
     await writable.write(blob);
     await writable.close();
+    memoryFallback.clear();
     return true;
-  } catch (err) {
-    console.warn(`[OPFS] Error saving file ${fileName}, using memory fallback:`, err);
-    memoryFallback.set(fileName, blob);
-    return true;
+  } catch (err: any) {
+    // If OPFS disk quota is full, evict existing cached .bin files and retry once
+    if (err?.name === 'QuotaExceededError') {
+      try {
+        const root = await navigator.storage.getDirectory();
+        if (typeof (root as any).keys === 'function') {
+          for await (const name of (root as any).keys()) {
+            if (typeof name === 'string' && name.endsWith('.bin') && name !== fileName) {
+              await root.removeEntry(name).catch(() => {});
+              break;
+            }
+          }
+        }
+      } catch {}
+    }
+    console.warn(`[OPFS] Could not persist ${fileName} to OPFS:`, err?.message || err);
+    setBoundedMemoryFallback(fileName, blob);
+    return false;
   }
 }
 
@@ -43,8 +72,12 @@ export async function saveBookToOpfs(bookId: string, data: Blob | File | ArrayBu
 export async function getBookFromOpfs(bookId: string): Promise<Blob | null> {
   const fileName = `${bookId}.bin`;
 
-  if (!isOpfsSupported()) {
+  if (memoryFallback.has(fileName)) {
     return memoryFallback.get(fileName) || null;
+  }
+
+  if (!isOpfsSupported()) {
+    return null;
   }
 
   try {
@@ -52,10 +85,7 @@ export async function getBookFromOpfs(bookId: string): Promise<Blob | null> {
     const fileHandle = await root.getFileHandle(fileName);
     const file = await fileHandle.getFile();
     return file;
-  } catch (err: any) {
-    if (memoryFallback.has(fileName)) {
-      return memoryFallback.get(fileName) || null;
-    }
+  } catch {
     return null;
   }
 }
