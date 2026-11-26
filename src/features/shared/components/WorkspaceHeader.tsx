@@ -19,6 +19,7 @@ import {
   RotateCcw,
   Trash2,
   Lock,
+  Rss,
 } from 'lucide-react';
 import { SaveStatusBadge } from './SaveStatusBadge';
 
@@ -129,6 +130,14 @@ export function WorkspaceHeader({
               <Feather className="w-3.5 h-3.5" />
               <span>Editorial CMS</span>
             </button>
+            <Link
+              href="/dispatch/"
+              className="px-2.5 sm:px-3 py-1 rounded flex items-center gap-1.5 transition-all text-[#66615C] hover:text-[#1C1917] hover:bg-[#FAF8F5]/70"
+              title="Personal Dispatch & Discovery Reader (VIP RSS Wire & Outbound Radar)"
+            >
+              <Rss className="w-3.5 h-3.5" />
+              <span>Dispatch</span>
+            </Link>
           </div>
         </div>
 
