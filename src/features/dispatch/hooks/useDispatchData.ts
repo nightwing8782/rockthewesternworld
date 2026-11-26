@@ -1,0 +1,611 @@
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+import { sanitizeHtml } from '@/lib/security/sanitize';
+import type {
+  DispatchAlertMode,
+  DispatchCandidate,
+  DispatchOutboundLink,
+  DispatchPost,
+  DispatchRadarCandidateItem,
+  DispatchReaderPost,
+  DispatchSource,
+} from '@/types/dispatch';
+import {
+  discoverFeedInBrowser,
+  extractHostnameLabel,
+  normalizeHttpUrl,
+} from '../utils/feedDiscovery';
+import { createStudioDraftFromDispatchPost } from '../utils/studioDraft';
+
+export type DispatchActionResult<T = undefined> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export interface UseDispatchDataProps {
+  userId: string | null;
+}
+
+export function useDispatchData({ userId }: UseDispatchDataProps) {
+  const [sources, setSources] = useState<DispatchSource[]>([]);
+  const [posts, setPosts] = useState<DispatchReaderPost[]>([]);
+  const [candidates, setCandidates] = useState<DispatchRadarCandidateItem[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [refreshing, setRefreshing] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const fetchDispatchSnapshot = useCallback(async () => {
+    const supabase = createClient();
+    const [sourcesRes, postsRes, candidatesRes] = await Promise.all([
+      supabase
+        .from('dispatch_sources')
+        .select('*')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('dispatch_posts')
+        .select('*')
+        .order('published_at', { ascending: false })
+        .limit(150),
+      supabase
+        .from('dispatch_candidates')
+        .select('*')
+        .eq('status', 'pending')
+        .order('mention_count', { ascending: false })
+        .order('last_seen_at', { ascending: false })
+        .limit(50),
+    ]);
+
+    if (sourcesRes.error) throw new Error(sourcesRes.error.message);
+    if (postsRes.error) throw new Error(postsRes.error.message);
+    if (candidatesRes.error) throw new Error(candidatesRes.error.message);
+
+    const loadedSources = (sourcesRes.data ?? []) as DispatchSource[];
+    const sourceById = new Map(loadedSources.map((s) => [s.id, s]));
+
+    const loadedPosts: DispatchReaderPost[] = (
+      (postsRes.data ?? []) as DispatchPost[]
+    ).map((post) => {
+      const source = sourceById.get(post.source_id);
+      const cleanedHtml = post.content_html
+        ? sanitizeHtml(post.content_html)
+        : null;
+      return {
+        id: post.id,
+        sourceId: post.source_id,
+        sourceName: source?.name ?? 'Unknown Source',
+        sourceSiteUrl: source?.site_url ?? post.url,
+        title: post.title,
+        url: post.url,
+        author: post.author,
+        publishedAt: post.published_at,
+        summary: post.summary,
+        sanitizedHtml: cleanedHtml || null,
+        outboundLinks: Array.isArray(post.outbound_links)
+          ? (post.outbound_links as DispatchOutboundLink[])
+          : [],
+        isStarred: Boolean(post.is_starred),
+      };
+    });
+
+    const loadedCandidates: DispatchRadarCandidateItem[] = (
+      (candidatesRes.data ?? []) as DispatchCandidate[]
+    ).map((candidate) => {
+      const via = candidate.found_via_source_id
+        ? sourceById.get(candidate.found_via_source_id)
+        : undefined;
+      return {
+        id: candidate.id,
+        domain: candidate.domain,
+        samplePostUrl: candidate.sample_post_url,
+        sampleTitle: candidate.sample_title,
+        mentionCount: candidate.mention_count,
+        lastSeenAt: candidate.last_seen_at,
+        foundViaSourceName: via?.name ?? null,
+        foundViaSourceUrl: via?.site_url ?? null,
+      };
+    });
+
+    return { loadedSources, loadedPosts, loadedCandidates };
+  }, []);
+
+  const loadAll = useCallback(
+    async (isManualRefresh = false) => {
+      if (!userId) return;
+      if (isManualRefresh) {
+        setRefreshing(true);
+      } else {
+        setLoading(true);
+      }
+      setLoadError(null);
+
+      try {
+        const { loadedSources, loadedPosts, loadedCandidates } =
+          await fetchDispatchSnapshot();
+        setSources(loadedSources);
+        setPosts(loadedPosts);
+        setCandidates(loadedCandidates);
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load Dispatch Reader tables from Supabase.';
+        setLoadError(message);
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [userId, fetchDispatchSnapshot]
+  );
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+
+    fetchDispatchSnapshot()
+      .then(({ loadedSources, loadedPosts, loadedCandidates }) => {
+        if (cancelled) return;
+        setSources(loadedSources);
+        setPosts(loadedPosts);
+        setCandidates(loadedCandidates);
+        setLoadError(null);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load Dispatch Reader tables from Supabase.';
+        setLoadError(message);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, fetchDispatchSnapshot]);
+
+  const toggleStar = useCallback(
+    async (
+      postId: string,
+      nextStarred: boolean
+    ): Promise<DispatchActionResult<{ id: string; isStarred: boolean }>> => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, isStarred: nextStarred } : p))
+      );
+
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_posts')
+          .update({ is_starred: nextStarred })
+          .eq('id', postId);
+
+        if (error) {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === postId ? { ...p, isStarred: !nextStarred } : p
+            )
+          );
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: { id: postId, isStarred: nextStarred } };
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === postId ? { ...p, isStarred: !nextStarred } : p
+          )
+        );
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to update star.',
+        };
+      }
+    },
+    []
+  );
+
+  const addSource = useCallback(
+    async (input: {
+      siteUrl: string;
+      alertMode: DispatchAlertMode;
+      manualFeedUrl?: string;
+      manualName?: string;
+    }): Promise<DispatchActionResult<DispatchSource>> => {
+      const normalizedSiteUrl = normalizeHttpUrl(input.siteUrl);
+      if (!normalizedSiteUrl) {
+        return {
+          ok: false,
+          error: 'Please enter a valid http(s) website URL.',
+        };
+      }
+
+      let feedUrl: string | null = input.manualFeedUrl?.trim()
+        ? normalizeHttpUrl(input.manualFeedUrl)
+        : null;
+      let resolvedName = input.manualName?.trim() || '';
+
+      if (input.manualFeedUrl?.trim() && !feedUrl) {
+        return {
+          ok: false,
+          error: 'The manual RSS/Atom feed URL is not a valid http(s) URL.',
+        };
+      }
+
+      if (!feedUrl) {
+        const discovered = await discoverFeedInBrowser(normalizedSiteUrl);
+        feedUrl = discovered.feedUrl;
+        if (!resolvedName && discovered.siteTitle) {
+          resolvedName = discovered.siteTitle;
+        }
+      }
+
+      if (!feedUrl) {
+        return {
+          ok: false,
+          error:
+            'Could not auto-detect an RSS/Atom feed for that URL. Click "Specify feed URL manually" to enter the direct feed address.',
+        };
+      }
+
+      if (!resolvedName) {
+        resolvedName = extractHostnameLabel(normalizedSiteUrl);
+      }
+
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('dispatch_sources')
+          .insert({
+            name: resolvedName,
+            site_url: normalizedSiteUrl,
+            feed_url: feedUrl,
+            alert_mode: input.alertMode,
+            is_active: true,
+          })
+          .select('*')
+          .single();
+
+        if (error) {
+          if (error.code === '23505') {
+            return {
+              ok: false,
+              error: 'This writer or feed URL is already in your VIP Sources.',
+            };
+          }
+          return { ok: false, error: error.message };
+        }
+
+        const inserted = data as DispatchSource;
+        setSources((prev) => [...prev, inserted]);
+
+        // Mark matching discovery candidate as subscribed if present
+        const domain = extractHostnameLabel(normalizedSiteUrl).toLowerCase();
+        await supabase
+          .from('dispatch_candidates')
+          .update({ status: 'subscribed' })
+          .eq('domain', domain);
+
+        setCandidates((prev) => prev.filter((c) => c.domain !== domain));
+
+        return { ok: true, data: inserted };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Failed to add source.',
+        };
+      }
+    },
+    []
+  );
+
+  const updateSourceAlertMode = useCallback(
+    async (
+      sourceId: string,
+      alertMode: DispatchAlertMode
+    ): Promise<DispatchActionResult<DispatchSource>> => {
+      const previous = sources.find((s) => s.id === sourceId);
+      setSources((prev) =>
+        prev.map((s) => (s.id === sourceId ? { ...s, alert_mode: alertMode } : s))
+      );
+
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('dispatch_sources')
+          .update({ alert_mode: alertMode })
+          .eq('id', sourceId)
+          .select('*')
+          .single();
+
+        if (error) {
+          if (previous) {
+            setSources((prev) =>
+              prev.map((s) => (s.id === sourceId ? previous : s))
+            );
+          }
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: data as DispatchSource };
+      } catch (err) {
+        if (previous) {
+          setSources((prev) =>
+            prev.map((s) => (s.id === sourceId ? previous : s))
+          );
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Failed to update alert mode.',
+        };
+      }
+    },
+    [sources]
+  );
+
+  const toggleSourceActive = useCallback(
+    async (
+      sourceId: string,
+      isActive: boolean
+    ): Promise<DispatchActionResult<DispatchSource>> => {
+      const previous = sources.find((s) => s.id === sourceId);
+      setSources((prev) =>
+        prev.map((s) => (s.id === sourceId ? { ...s, is_active: isActive } : s))
+      );
+
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('dispatch_sources')
+          .update({ is_active: isActive })
+          .eq('id', sourceId)
+          .select('*')
+          .single();
+
+        if (error) {
+          if (previous) {
+            setSources((prev) =>
+              prev.map((s) => (s.id === sourceId ? previous : s))
+            );
+          }
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: data as DispatchSource };
+      } catch (err) {
+        if (previous) {
+          setSources((prev) =>
+            prev.map((s) => (s.id === sourceId ? previous : s))
+          );
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to update source status.',
+        };
+      }
+    },
+    [sources]
+  );
+
+  const promoteCandidate = useCallback(
+    async (
+      candidate: DispatchRadarCandidateItem,
+      manualFeedUrl?: string
+    ): Promise<
+      DispatchActionResult<{ source: DispatchSource }> & {
+        needsManualFeed?: boolean;
+      }
+    > => {
+      const siteUrl = `https://${candidate.domain}/`;
+      let feedUrl: string | null = manualFeedUrl?.trim()
+        ? normalizeHttpUrl(manualFeedUrl)
+        : null;
+      let siteTitle: string | null = null;
+
+      if (manualFeedUrl?.trim() && !feedUrl) {
+        return {
+          ok: false,
+          error: 'Please enter a valid http(s) RSS/Atom feed URL.',
+          needsManualFeed: true,
+        };
+      }
+
+      if (!feedUrl) {
+        const discovered = await discoverFeedInBrowser(siteUrl);
+        feedUrl = discovered.feedUrl;
+        siteTitle = discovered.siteTitle;
+      }
+
+      if (!feedUrl) {
+        return {
+          ok: false,
+          error: `Could not auto-detect an RSS/Atom feed on ${candidate.domain}. Paste the direct feed URL below to complete promotion.`,
+          needsManualFeed: true,
+        };
+      }
+
+      const name = siteTitle || candidate.domain;
+
+      try {
+        const supabase = createClient();
+        const { data: insertedSource, error: insertError } = await supabase
+          .from('dispatch_sources')
+          .insert({
+            name,
+            site_url: siteUrl,
+            feed_url: feedUrl,
+            alert_mode: 'daily_digest',
+            is_active: true,
+          })
+          .select('*')
+          .single();
+
+        if (insertError) {
+          return { ok: false, error: insertError.message };
+        }
+
+        const { error: updateErr } = await supabase
+          .from('dispatch_candidates')
+          .update({ status: 'subscribed' })
+          .eq('id', candidate.id);
+
+        if (updateErr) {
+          return { ok: false, error: updateErr.message };
+        }
+
+        const source = insertedSource as DispatchSource;
+        setSources((prev) => [...prev, source]);
+        setCandidates((prev) => prev.filter((c) => c.id !== candidate.id));
+
+        return { ok: true, data: { source } };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to promote candidate.',
+        };
+      }
+    },
+    []
+  );
+
+  const dismissCandidate = useCallback(
+    async (
+      candidateId: string
+    ): Promise<DispatchActionResult<{ id: string }>> => {
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_candidates')
+          .update({ status: 'dismissed' })
+          .eq('id', candidateId);
+
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+
+        setCandidates((prev) => prev.filter((c) => c.id !== candidateId));
+        return { ok: true, data: { id: candidateId } };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to dismiss candidate.',
+        };
+      }
+    },
+    []
+  );
+
+  const sendToStudioDraft = useCallback(
+    async (
+      post: DispatchReaderPost
+    ): Promise<DispatchActionResult<{ draftId: string }>> => {
+      if (!userId) {
+        return {
+          ok: false,
+          error: 'Sign in with your Studio credentials to create a draft.',
+        };
+      }
+      const res = await createStudioDraftFromDispatchPost(post, userId);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      return { ok: true, data: { draftId: res.draftId } };
+    },
+    [userId]
+  );
+
+  const [syncing, setSyncing] = useState<boolean>(false);
+
+  const syncFeedsNow = useCallback(async (): Promise<
+    DispatchActionResult<{
+      sourcesProcessed: number;
+      newPostsInserted: number;
+      candidatesTouched: number;
+    }>
+  > => {
+    if (!userId) {
+      return {
+        ok: false,
+        error: 'Sign in with your Studio credentials to sync feeds.',
+      };
+    }
+
+    setSyncing(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.functions.invoke(
+        'dispatch-ingest',
+        { body: {} }
+      );
+
+      if (error) {
+        return {
+          ok: false,
+          error:
+            error.message ||
+            'Could not reach the dispatch-ingest Supabase Edge Function.',
+        };
+      }
+
+      if (data && data.ok === false && data.error) {
+        return { ok: false, error: String(data.error) };
+      }
+
+      await loadAll(true);
+
+      return {
+        ok: true,
+        data: {
+          sourcesProcessed: Number(data?.sourcesProcessed ?? 0),
+          newPostsInserted: Number(data?.newPostsInserted ?? 0),
+          candidatesTouched: Number(data?.candidatesTouched ?? 0),
+        },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed invoking dispatch-ingest Edge Function.',
+      };
+    } finally {
+      setSyncing(false);
+    }
+  }, [userId, loadAll]);
+
+  return {
+    sources,
+    posts,
+    candidates,
+    loading,
+    refreshing,
+    syncing,
+    loadError,
+    refresh: () => loadAll(true),
+    syncFeedsNow,
+    toggleStar,
+    addSource,
+    updateSourceAlertMode,
+    toggleSourceActive,
+    promoteCandidate,
+    dismissCandidate,
+    sendToStudioDraft,
+  };
+}

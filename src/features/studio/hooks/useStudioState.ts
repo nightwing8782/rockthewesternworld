@@ -450,6 +450,17 @@ export function useStudioState({ userId }: UseStudioStateProps) {
   useEffect(() => {
     if (!userId) return;
 
+    const getTargetDraftId = (): string | null => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        return params.get('draft') || localStorage.getItem('rww_studio_open_draft_id');
+      } catch {
+        return null;
+      }
+    };
+
+    const targetDraftId = getTargetDraftId();
+
     // Load Local Cache
     const savedLocal = localStorage.getItem('rww_local_entries');
     let parsedLocal: Entry[] = [];
@@ -468,7 +479,13 @@ export function useStudioState({ userId }: UseStudioStateProps) {
           }));
         setDraftEntries(parsedLocal.filter((e) => e.status === 'draft'));
         setPublishedEntries(parsedLocal.filter((e) => e.status === 'published'));
-        if (parsedLocal.length > 0) {
+        const targetedLocal = targetDraftId
+          ? parsedLocal.find((e) => e.id === targetDraftId)
+          : null;
+        if (targetedLocal) {
+          selectEntry(targetedLocal);
+          setEditorialTab('drafts');
+        } else if (parsedLocal.length > 0) {
           selectEntry(parsedLocal[0]);
         } else {
           createNewDocument('essay');
@@ -499,7 +516,16 @@ export function useStudioState({ userId }: UseStudioStateProps) {
           setDraftEntries(cloudDrafts);
           setPublishedEntries(cloudPublished);
 
-          if (!activeEntry || !activeEntry.id) {
+          const targetedCloud = targetDraftId
+            ? cloudDrafts.find((e: Entry) => e.id === targetDraftId)
+            : null;
+          if (targetedCloud) {
+            selectEntry(targetedCloud);
+            setEditorialTab('drafts');
+            try {
+              localStorage.removeItem('rww_studio_open_draft_id');
+            } catch {}
+          } else if (!activeEntry || !activeEntry.id) {
             if (cloudDrafts.length > 0) selectEntry(cloudDrafts[0]);
             else if (cloudPublished.length > 0) selectEntry(cloudPublished[0]);
           }

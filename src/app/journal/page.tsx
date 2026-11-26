@@ -12,12 +12,20 @@ export default function JournalStudioPage() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isFocusMode, setIsFocusMode] = useState(false);
 
-  // Load Saved Preferences from LocalStorage
+  // Load Saved Preferences from LocalStorage (and respect ?draft=<id> deep links from /dispatch)
   useEffect(() => {
     try {
       const savedCollapsed = localStorage.getItem('rww_studio_sidebar_collapsed');
       if (savedCollapsed !== null) {
         setIsSidebarOpen(savedCollapsed !== 'true');
+      }
+      const params = new URLSearchParams(window.location.search);
+      const draftParam = params.get('draft');
+      if (draftParam) {
+        localStorage.setItem('rww_studio_open_draft_id', draftParam);
+        localStorage.setItem('rww_studio_workspace_mode', 'editorial');
+        setWorkspaceMode('editorial');
+        return;
       }
       const savedMode = localStorage.getItem('rww_studio_workspace_mode');
       if (savedMode === 'ledger' || savedMode === 'editorial') {

@@ -121,10 +121,11 @@ jobs:
             echo "Using default target path: $TARGET_DIR"
           fi
 
-          # Ensure .htaccess and journal/index.html are copied
+          # Ensure .htaccess, journal/index.html, and dispatch/index.html are copied
           cp -f public/.htaccess out/.htaccess 2>/dev/null || true
-          mkdir -p out/journal
+          mkdir -p out/journal out/dispatch
           cp -f out/journal.html out/journal/index.html 2>/dev/null || true
+          cp -f out/dispatch.html out/dispatch/index.html 2>/dev/null || true
           
           # Sync out/ folder contents into SiteGround with explicit D755 / F644 permissions to prevent 403 Forbidden errors
           rsync -avz --chmod=D755,F644 -i --delete -e "ssh $SSH_OPTS" out/ $REMOTE_USER@$REMOTE_HOST:$TARGET_DIR/

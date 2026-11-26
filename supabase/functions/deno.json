@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2",
+    "rss-parser": "npm:rss-parser@3.13.0",
+    "cheerio": "npm:cheerio@1.2.0"
+  }
+}

@@ -9,12 +9,16 @@
     "lint": "eslint",
     "import:wp": "npx tsx scripts/import-wp.ts",
     "media:backfill": "node scripts/backfill_editorial_media.js",
-    "media:backfill:exec": "node scripts/backfill_editorial_media.js --execute"
+    "media:backfill:exec": "node scripts/backfill_editorial_media.js --execute",
+    "dispatch:ingest": "npx tsx scripts/dispatch-ingest.ts",
+    "dispatch:digest": "npx tsx scripts/dispatch-digest.ts",
+    "dispatch:digest:dry": "npx tsx scripts/dispatch-digest.ts --dry-run"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1136.0",
     "@aws-sdk/s3-request-presigner": "^3.1136.0",
     "@next/third-parties": "^16.3.6",
+    "@react-email/components": "^1.0.12",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.116.0",
     "@tailwindcss/typography": "^0.5.20",
@@ -24,6 +28,7 @@
     "@tiptap/starter-kit": "^3.31.3",
     "@types/dompurify": "^3.0.5",
     "@types/sanitize-html": "^2.16.2",
+    "cheerio": "^1.2.0",
     "dexie": "^4.4.6",
     "dompurify": "^3.4.17",
     "dotenv": "^17.4.2",
@@ -36,6 +41,8 @@
     "pdfjs-dist": "^6.3.289",
     "react": "19.2.8",
     "react-dom": "19.2.8",
+    "resend": "^6.40.0",
+    "rss-parser": "^3.13.0",
     "sanitize-html": "^2.18.1"
   },
   "devDependencies": {

@@ -229,6 +229,15 @@ export function WorkspaceHeader({
                   onClick={() => setIsMoreMenuOpen(false)}
                 />
                 <div className="absolute right-0 top-full mt-1.5 w-52 bg-[#FAF8F5] border border-[#DDD5C7] shadow-xl rounded py-1 z-50 font-serif text-xs">
+                  <Link
+                    href="/dispatch/"
+                    onClick={() => setIsMoreMenuOpen(false)}
+                    className="w-full px-3.5 py-2 text-left hover:bg-[#F2ECE1] flex items-center gap-2 text-[#1C1917]"
+                  >
+                    <Compass className="w-3.5 h-3.5 text-[#1E40AF]" />
+                    <span>Personal Dispatch Reader</span>
+                  </Link>
+
                   {onOpenDispatch && (
                     <button
                       type="button"

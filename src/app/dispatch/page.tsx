@@ -1,0 +1,48 @@
+'use client';
+
+import { StudioAuthGate, useStudioAuth } from '@/features/shared';
+import { DispatchShell, useDispatchData } from '@/features/dispatch';
+
+export default function DispatchReaderPage() {
+  const { user, loading, authError, isSubmitting, signIn, signOut } =
+    useStudioAuth();
+
+  const dispatch = useDispatchData({ userId: user?.id ?? null });
+
+  if (loading) {
+    return <StudioAuthGate loading={true} onSignIn={signIn} />;
+  }
+
+  if (!user) {
+    return (
+      <StudioAuthGate
+        loading={false}
+        error={authError}
+        isSubmitting={isSubmitting}
+        onSignIn={signIn}
+      />
+    );
+  }
+
+  return (
+    <DispatchShell
+      posts={dispatch.posts}
+      sources={dispatch.sources}
+      candidates={dispatch.candidates}
+      loading={dispatch.loading}
+      refreshing={dispatch.refreshing}
+      syncing={dispatch.syncing}
+      loadError={dispatch.loadError}
+      onRefresh={dispatch.refresh}
+      onSyncFeedsNow={dispatch.syncFeedsNow}
+      onSignOut={signOut}
+      onToggleStar={dispatch.toggleStar}
+      onAddSource={dispatch.addSource}
+      onUpdateAlertMode={dispatch.updateSourceAlertMode}
+      onToggleSourceActive={dispatch.toggleSourceActive}
+      onPromoteCandidate={dispatch.promoteCandidate}
+      onDismissCandidate={dispatch.dismissCandidate}
+      onSendToStudioDraft={dispatch.sendToStudioDraft}
+    />
+  );
+}

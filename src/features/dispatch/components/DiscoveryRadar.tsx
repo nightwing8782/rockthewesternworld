@@ -1,0 +1,268 @@
+'use client';
+
+import { useState } from 'react';
+import type {
+  DispatchRadarCandidateItem,
+  DispatchSource,
+} from '@/types/dispatch';
+import type { DispatchActionResult } from '../hooks/useDispatchData';
+
+interface DiscoveryRadarProps {
+  candidates: DispatchRadarCandidateItem[];
+  onPromote: (
+    candidate: DispatchRadarCandidateItem,
+    manualFeedUrl?: string
+  ) => Promise<
+    DispatchActionResult<{ source: DispatchSource }> & {
+      needsManualFeed?: boolean;
+    }
+  >;
+  onDismiss: (
+    candidateId: string
+  ) => Promise<DispatchActionResult<{ id: string }>>;
+}
+
+function formatShortDate(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function DiscoveryRadar({
+  candidates,
+  onPromote,
+  onDismiss,
+}: DiscoveryRadarProps) {
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [busyAction, setBusyAction] = useState<'promote' | 'dismiss' | null>(
+    null
+  );
+  const [manualFeedCandidateId, setManualFeedCandidateId] = useState<
+    string | null
+  >(null);
+  const [manualFeedInput, setManualFeedInput] = useState('');
+  const [feedback, setFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  const handlePromote = async (
+    candidate: DispatchRadarCandidateItem,
+    manualFeedUrl?: string
+  ) => {
+    setBusyId(candidate.id);
+    setBusyAction('promote');
+    setFeedback(null);
+
+    const result = await onPromote(candidate, manualFeedUrl);
+    setBusyId(null);
+    setBusyAction(null);
+
+    if (!result.ok) {
+      if (result.needsManualFeed) {
+        setManualFeedCandidateId(candidate.id);
+        setManualFeedInput(`https://${candidate.domain}/feed/`);
+      }
+      setFeedback({ type: 'error', message: result.error });
+      return;
+    }
+
+    setManualFeedCandidateId(null);
+    setManualFeedInput('');
+    setFeedback({
+      type: 'success',
+      message: `Promoted "${result.data.source.name}" to VIP Sources (${result.data.source.feed_url}).`,
+    });
+  };
+
+  const handleDismiss = async (candidate: DispatchRadarCandidateItem) => {
+    setBusyId(candidate.id);
+    setBusyAction('dismiss');
+    setFeedback(null);
+
+    const result = await onDismiss(candidate.id);
+    setBusyId(null);
+    setBusyAction(null);
+
+    if (!result.ok) {
+      setFeedback({ type: 'error', message: result.error });
+      return;
+    }
+
+    setFeedback({
+      type: 'success',
+      message: `Dismissed ${candidate.domain} from Discovery Radar.`,
+    });
+  };
+
+  return (
+    <section aria-label="Discovery Radar" className="space-y-6">
+      <div className="border-b-2 border-[#1C1917] pb-3">
+        <h2 className="font-display text-xl font-bold uppercase tracking-wider text-[#1C1917]">
+          ◆ Discovery Radar
+        </h2>
+        <p className="mt-1 text-sm font-serif text-[#57534E]">
+          External blogs and independent writers linked by your VIP sources,
+          ranked by how often they&apos;re cited.
+        </p>
+      </div>
+
+      {feedback && (
+        <p
+          id="radar-feedback"
+          role="status"
+          className={`border-l-2 pl-3 text-xs font-serif leading-relaxed ${
+            feedback.type === 'error'
+              ? 'border-red-700 text-red-800'
+              : 'border-[#B45309] text-[#292524]'
+          }`}
+        >
+          {feedback.message}
+        </p>
+      )}
+
+      {candidates.length === 0 ? (
+        <div className="border border-[#DDD5C7] bg-[#F2ECE1]/50 px-6 py-12 text-center">
+          <p className="font-display text-lg font-bold uppercase tracking-wider text-[#1C1917]">
+            Radar is quiet for now
+          </p>
+          <p className="mx-auto mt-2 max-w-md text-sm font-serif leading-relaxed text-[#57534E]">
+            Whenever one of your VIP writers links out to an independent blog or
+            publication you don&apos;t yet follow, it will surface here for
+            one-click promotion.
+          </p>
+        </div>
+      ) : (
+        <ul className="divide-y divide-[#DDD5C7] border-b border-[#DDD5C7]">
+          {candidates.map((candidate) => {
+            const isBusy = busyId === candidate.id;
+            const showManualBox = manualFeedCandidateId === candidate.id;
+
+            return (
+              <li key={candidate.id} className="py-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                      <a
+                        href={`https://${candidate.domain}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-display text-lg font-bold text-[#1C1917] hover:text-[#1E40AF] hover:underline underline-offset-4"
+                      >
+                        {candidate.domain}
+                      </a>
+                      <span className="font-mono text-xs text-[#B45309] font-semibold">
+                        {candidate.mentionCount}{' '}
+                        {candidate.mentionCount === 1 ? 'mention' : 'mentions'}
+                      </span>
+                    </div>
+
+                    <p className="mt-1.5 text-sm font-serif text-[#292524]">
+                      <a
+                        href={candidate.samplePostUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
+                      >
+                        {candidate.sampleTitle || candidate.samplePostUrl}
+                      </a>
+                      <span
+                        aria-hidden="true"
+                        className="ml-1 text-xs text-[#78716C]"
+                      >
+                        ↗
+                      </span>
+                    </p>
+
+                    <p className="mt-2 text-xs font-serif text-[#66615C]">
+                      {candidate.foundViaSourceName ? (
+                        <>
+                          Linked by{' '}
+                          {candidate.foundViaSourceUrl ? (
+                            <a
+                              href={candidate.foundViaSourceUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="font-semibold text-[#1C1917] hover:text-[#1E40AF] underline underline-offset-2"
+                            >
+                              {candidate.foundViaSourceName}
+                            </a>
+                          ) : (
+                            <span className="font-semibold text-[#1C1917]">
+                              {candidate.foundViaSourceName}
+                            </span>
+                          )}
+                          <span className="mx-1.5 text-[#B45309]">◆</span>
+                        </>
+                      ) : null}
+                      Last seen {formatShortDate(candidate.lastSeenAt)}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      id={`promote-candidate-${candidate.id}`}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handlePromote(candidate)}
+                      className="border border-[#1C1917] bg-[#1C1917] px-3.5 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isBusy && busyAction === 'promote'
+                        ? 'Discovering…'
+                        : 'Promote to VIP'}
+                    </button>
+
+                    <button
+                      id={`dismiss-candidate-${candidate.id}`}
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => handleDismiss(candidate)}
+                      className="border border-[#DDD5C7] bg-white px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {isBusy && busyAction === 'dismiss'
+                        ? 'Dismissing…'
+                        : 'Dismiss'}
+                    </button>
+                  </div>
+                </div>
+
+                {showManualBox && (
+                  <div className="mt-4 flex flex-col gap-2 border border-[#1C1917] bg-[#F2ECE1] p-3.5 sm:flex-row sm:items-center">
+                    <input
+                      type="text"
+                      value={manualFeedInput}
+                      onChange={(e) => setManualFeedInput(e.target.value)}
+                      placeholder={`https://${candidate.domain}/feed/`}
+                      className="flex-1 border border-[#DDD5C7] bg-white px-3 py-1.5 font-mono text-xs text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                    />
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={isBusy || !manualFeedInput.trim()}
+                        onClick={() => handlePromote(candidate, manualFeedInput)}
+                        className="border border-[#1E40AF] bg-[#1E40AF] px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-white hover:bg-[#1D4ED8] cursor-pointer disabled:opacity-50"
+                      >
+                        Save Feed &amp; Promote
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setManualFeedCandidateId(null)}
+                        className="border border-[#DDD5C7] bg-white px-2.5 py-1.5 text-[11px] font-display uppercase tracking-wider text-[#57534E] hover:text-[#1C1917] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,595 @@
+'use client';
+
+import Link from 'next/link';
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ExternalLink,
+  Feather,
+  Lock,
+  RefreshCw,
+  Star,
+} from 'lucide-react';
+import type {
+  DispatchAlertMode,
+  DispatchRadarCandidateItem,
+  DispatchReaderPost,
+  DispatchSource,
+} from '@/types/dispatch';
+import type { DispatchActionResult } from '../hooks/useDispatchData';
+import { ArticleReaderModal } from './ArticleReaderModal';
+import { DiscoveryRadar } from './DiscoveryRadar';
+import { SourcesManager } from './SourcesManager';
+
+type TabKey = 'feed' | 'starred' | 'sources' | 'radar';
+
+interface DispatchShellProps {
+  posts: DispatchReaderPost[];
+  sources: DispatchSource[];
+  candidates: DispatchRadarCandidateItem[];
+  loading: boolean;
+  refreshing: boolean;
+  syncing: boolean;
+  loadError: string | null;
+  onRefresh: () => void;
+  onSyncFeedsNow: () => Promise<
+    DispatchActionResult<{
+      sourcesProcessed: number;
+      newPostsInserted: number;
+      candidatesTouched: number;
+    }>
+  >;
+  onSignOut: () => Promise<void>;
+  onToggleStar: (
+    postId: string,
+    nextStarred: boolean
+  ) => Promise<DispatchActionResult<{ id: string; isStarred: boolean }>>;
+  onAddSource: (input: {
+    siteUrl: string;
+    alertMode: DispatchAlertMode;
+    manualFeedUrl?: string;
+    manualName?: string;
+  }) => Promise<DispatchActionResult<DispatchSource>>;
+  onUpdateAlertMode: (
+    sourceId: string,
+    alertMode: DispatchAlertMode
+  ) => Promise<DispatchActionResult<DispatchSource>>;
+  onToggleSourceActive: (
+    sourceId: string,
+    isActive: boolean
+  ) => Promise<DispatchActionResult<DispatchSource>>;
+  onPromoteCandidate: (
+    candidate: DispatchRadarCandidateItem,
+    manualFeedUrl?: string
+  ) => Promise<
+    DispatchActionResult<{ source: DispatchSource }> & {
+      needsManualFeed?: boolean;
+    }
+  >;
+  onDismissCandidate: (
+    candidateId: string
+  ) => Promise<DispatchActionResult<{ id: string }>>;
+  onSendToStudioDraft: (
+    post: DispatchReaderPost
+  ) => Promise<DispatchActionResult<{ draftId: string }>>;
+}
+
+const TABS: Array<{ key: TabKey; label: string }> = [
+  { key: 'feed', label: 'Dispatch Feed' },
+  { key: 'starred', label: 'Starred' },
+  { key: 'sources', label: 'VIP Sources' },
+  { key: 'radar', label: 'Discovery Radar' },
+];
+
+function formatEditorialDate(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  }).format(date);
+}
+
+export function DispatchShell({
+  posts,
+  sources,
+  candidates,
+  loading,
+  refreshing,
+  syncing,
+  loadError,
+  onRefresh,
+  onSyncFeedsNow,
+  onSignOut,
+  onToggleStar,
+  onAddSource,
+  onUpdateAlertMode,
+  onToggleSourceActive,
+  onPromoteCandidate,
+  onDismissCandidate,
+  onSendToStudioDraft,
+}: DispatchShellProps) {
+  const [activeTab, setActiveTab] = useState<TabKey>('feed');
+  const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
+  const [activePostId, setActivePostId] = useState<string | null>(null);
+  const [pendingStarIds, setPendingStarIds] = useState<Set<string>>(new Set());
+  const [sendingDraftIds, setSendingDraftIds] = useState<Set<string>>(new Set());
+  const [createdDraftsByPostId, setCreatedDraftsByPostId] = useState<
+    Record<string, string>
+  >({});
+  const [statusNotice, setStatusNotice] = useState<{
+    type: 'info' | 'error';
+    message: string;
+  } | null>(null);
+
+  const activePost = useMemo(
+    () => posts.find((p) => p.id === activePostId) ?? null,
+    [posts, activePostId]
+  );
+
+  const visiblePosts = useMemo(() => {
+    let list = posts;
+    if (activeTab === 'starred') {
+      list = list.filter((p) => p.isStarred);
+    } else if (activeTab === 'feed' && selectedSourceId !== 'all') {
+      list = list.filter((p) => p.sourceId === selectedSourceId);
+    }
+    return list;
+  }, [posts, activeTab, selectedSourceId]);
+
+  const handleSyncFeedsNow = async () => {
+    setStatusNotice(null);
+    const result = await onSyncFeedsNow();
+    if (!result.ok) {
+      setStatusNotice({
+        type: 'error',
+        message: `Sync failed: ${result.error}`,
+      });
+      return;
+    }
+
+    const { sourcesProcessed, newPostsInserted, candidatesTouched } =
+      result.data;
+    const parts = [
+      `Synced ${sourcesProcessed} ${sourcesProcessed === 1 ? 'feed' : 'feeds'}`,
+      `${newPostsInserted} new ${newPostsInserted === 1 ? 'post' : 'posts'}`,
+    ];
+    if (candidatesTouched > 0) {
+      parts.push(`${candidatesTouched} radar updated`);
+    }
+    setStatusNotice({ type: 'info', message: parts.join(' · ') });
+  };
+
+  const handleToggleStar = async (postId: string, nextStarred: boolean) => {
+    setPendingStarIds((prev) => new Set(prev).add(postId));
+    setStatusNotice(null);
+
+    const result = await onToggleStar(postId, nextStarred);
+
+    setPendingStarIds((prev) => {
+      const next = new Set(prev);
+      next.delete(postId);
+      return next;
+    });
+
+    if (!result.ok) {
+      setStatusNotice({
+        type: 'error',
+        message: `Could not update star: ${result.error}`,
+      });
+    }
+  };
+
+  const handleSendToStudioDraft = async (post: DispatchReaderPost) => {
+    setSendingDraftIds((prev) => new Set(prev).add(post.id));
+    setStatusNotice(null);
+
+    const result = await onSendToStudioDraft(post);
+
+    setSendingDraftIds((prev) => {
+      const next = new Set(prev);
+      next.delete(post.id);
+      return next;
+    });
+
+    if (!result.ok) {
+      setStatusNotice({
+        type: 'error',
+        message: `Could not create Studio draft: ${result.error}`,
+      });
+      return;
+    }
+
+    setCreatedDraftsByPostId((prev) => ({
+      ...prev,
+      [post.id]: result.data.draftId,
+    }));
+    setStatusNotice({
+      type: 'info',
+      message: `Draft seeded in Editorial Studio for “${post.title}”.`,
+    });
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAF8F5] text-[#242120] font-reading selection:bg-[#1E40AF] selection:text-white">
+      {/* Top Art Deco Utility Bar */}
+      <div className="border-b border-[#DDD5C7] bg-[#FAF8F5]/95 backdrop-blur-xs sticky top-0 z-30">
+        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-2.5 sm:px-8">
+          <div className="flex items-center gap-3">
+            <Link
+              href="/"
+              className="inline-flex items-center gap-1.5 text-[11px] font-display font-bold uppercase tracking-[0.2em] text-[#66615C] hover:text-[#1E40AF] transition-colors group"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 group-hover:-translate-x-0.5 transition-transform" />
+              <span>Broadsheet</span>
+            </Link>
+            <span className="text-[#DDD5C7] text-xs">|</span>
+            <Link
+              href="/journal/"
+              className="inline-flex items-center gap-1.5 text-[11px] font-display font-bold uppercase tracking-[0.2em] text-[#1E40AF] hover:text-[#1C1917] transition-colors"
+            >
+              <Feather className="w-3.5 h-3.5" />
+              <span>Editorial Studio</span>
+            </Link>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              id="sync-feeds-btn"
+              type="button"
+              disabled={syncing || loading}
+              onClick={handleSyncFeedsNow}
+              className="inline-flex items-center gap-1.5 border border-[#1C1917] bg-[#1C1917] px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50"
+              title="Invoke Supabase dispatch-ingest Edge Function"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`}
+              />
+              <span>{syncing ? 'Syncing Feeds…' : 'Sync Feeds Now'}</span>
+            </button>
+
+            <button
+              id="refresh-dispatch-btn"
+              type="button"
+              disabled={refreshing || loading}
+              onClick={onRefresh}
+              className="inline-flex items-center gap-1.5 border border-[#DDD5C7] bg-white px-2.5 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#44403C] hover:border-[#1C1917] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+              title="Reload posts from Supabase"
+            >
+              <span className="hidden sm:inline">
+                {refreshing ? 'Reloading…' : 'Reload'}
+              </span>
+              <span className="sm:hidden">↻</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onSignOut}
+              className="inline-flex items-center gap-1.5 border border-[#DDD5C7] bg-[#FAF8F5] px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#66615C] hover:border-[#1C1917] hover:text-[#1C1917] transition-colors cursor-pointer"
+              title="Lock Dispatch Reader & Studio Session"
+            >
+              <Lock className="w-3.5 h-3.5 text-[#B45309]" />
+              <span className="hidden sm:inline">Lock</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Single-Column Editorial Container */}
+      <div className="mx-auto w-full max-w-3xl px-5 pb-24 pt-8 sm:px-8 sm:pt-12">
+        {/* High-Contrast Art Deco Masthead */}
+        <header className="deco-double-border py-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <p className="text-[10px] font-display font-bold tracking-[0.25em] uppercase text-[#B45309]">
+                ◆ Rock The Western World · Private Reading Room ◆
+              </p>
+              <h1 className="mt-1.5 font-display text-3xl sm:text-4xl font-black uppercase tracking-wider text-[#1C1917]">
+                Personal Dispatch
+              </h1>
+              <p className="mt-1 text-xs font-serif italic text-[#66615C]">
+                Chronological VIP wire, quiet archive, and outbound discovery
+                radar.
+              </p>
+            </div>
+          </div>
+        </header>
+
+        {/* Four Distraction-Free Tabs (Zero Unread-Count Badges) */}
+        <nav
+          aria-label="Primary views"
+          className="mt-6 flex flex-wrap gap-x-6 gap-y-2 border-b border-[#DDD5C7]"
+        >
+          {TABS.map((tab) => {
+            const isActive = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                id={`tab-${tab.key}`}
+                type="button"
+                aria-current={isActive ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.key)}
+                className={`relative -mb-px pb-3 text-xs font-display uppercase tracking-[0.16em] transition-colors cursor-pointer ${
+                  isActive
+                    ? 'border-b-2 border-[#1C1917] font-bold text-[#1C1917]'
+                    : 'border-b-2 border-transparent font-semibold text-[#66615C] hover:text-[#1E40AF]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Status or Error Banner */}
+        {loadError && (
+          <div className="mt-6 border-2 border-red-800 bg-red-50 p-4 text-xs font-serif text-red-900">
+            <strong className="font-display uppercase tracking-wider">
+              Supabase Error:
+            </strong>{' '}
+            {loadError}. Make sure you have run the{' '}
+            <code className="font-mono">20261126_dispatch_reader.sql</code>{' '}
+            migration in Supabase.
+          </div>
+        )}
+
+        {statusNotice && (
+          <p
+            id="dispatch-status-notice"
+            role="status"
+            className={`mt-5 border-l-2 pl-3 text-xs font-serif ${
+              statusNotice.type === 'error'
+                ? 'border-red-700 text-red-800'
+                : 'border-[#B45309] text-[#292524]'
+            }`}
+          >
+            {statusNotice.message}
+          </p>
+        )}
+
+        {/* Main Content Area */}
+        <main className="mt-8">
+          {loading ? (
+            <div className="border border-[#DDD5C7] bg-[#F2ECE1]/40 px-6 py-16 text-center">
+              <p className="text-xs font-display uppercase tracking-[0.22em] font-bold text-[#B45309] animate-pulse">
+                Loading Personal Dispatch Wire…
+              </p>
+            </div>
+          ) : (
+            <>
+              {(activeTab === 'feed' || activeTab === 'starred') && (
+                <section
+                  aria-label={
+                    activeTab === 'starred'
+                      ? 'Starred articles'
+                      : 'Chronological dispatch feed'
+                  }
+                >
+                  {/* Quiet writer filter on Dispatch Feed */}
+                  {activeTab === 'feed' && sources.length > 1 && (
+                    <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#DDD5C7] pb-3 text-xs font-serif">
+                      <button
+                        id="filter-source-all"
+                        type="button"
+                        onClick={() => setSelectedSourceId('all')}
+                        className={`cursor-pointer transition-colors ${
+                          selectedSourceId === 'all'
+                            ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
+                            : 'text-[#66615C] hover:text-[#1C1917]'
+                        }`}
+                      >
+                        All Writers
+                      </button>
+                      {sources.map((src) => (
+                        <button
+                          key={src.id}
+                          id={`filter-source-${src.id}`}
+                          type="button"
+                          onClick={() => setSelectedSourceId(src.id)}
+                          className={`cursor-pointer transition-colors ${
+                            selectedSourceId === src.id
+                              ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
+                              : 'text-[#66615C] hover:text-[#1C1917]'
+                          }`}
+                        >
+                          {src.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {visiblePosts.length === 0 ? (
+                    <div className="border border-[#DDD5C7] bg-[#F2ECE1]/50 px-6 py-14 text-center">
+                      <p className="font-display text-lg font-bold uppercase tracking-wider text-[#1C1917]">
+                        {activeTab === 'starred'
+                          ? 'No starred articles yet'
+                          : 'No dispatches ingested yet'}
+                      </p>
+                      <p className="mx-auto mt-2 max-w-md text-sm font-serif text-[#57534E]">
+                        {activeTab === 'starred'
+                          ? 'Star any post from your Dispatch Feed to preserve it in your permanent reading archive.'
+                          : 'Click "Sync Feeds Now" above to invoke the dispatch-ingest Supabase Edge Function and pull the latest posts from your VIP writers.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <ol className="divide-y divide-[#DDD5C7] border-b border-[#DDD5C7]">
+                      {visiblePosts.map((post) => {
+                        const isStarring = pendingStarIds.has(post.id);
+                        const isSendingDraft = sendingDraftIds.has(post.id);
+                        const draftId = createdDraftsByPostId[post.id] ?? null;
+
+                        return (
+                          <li key={post.id} className="py-7 first:pt-2">
+                            <article>
+                              {/* Source, Date & Quick Actions */}
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                  <a
+                                    href={post.sourceSiteUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-display font-bold tracking-[0.14em] uppercase text-[#B45309] hover:text-[#1C1917] hover:underline underline-offset-2"
+                                  >
+                                    {post.sourceName}
+                                  </a>
+                                  <span className="text-[#DDD5C7]">◆</span>
+                                  <time
+                                    dateTime={post.publishedAt}
+                                    className="font-serif text-[#66615C]"
+                                  >
+                                    {formatEditorialDate(post.publishedAt)}
+                                  </time>
+                                  {post.author && (
+                                    <>
+                                      <span className="text-[#DDD5C7]">◆</span>
+                                      <span className="font-serif italic text-[#57534E]">
+                                        {post.author}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    id={`star-post-${post.id}`}
+                                    type="button"
+                                    disabled={isStarring}
+                                    aria-pressed={post.isStarred}
+                                    onClick={() =>
+                                      handleToggleStar(post.id, !post.isStarred)
+                                    }
+                                    className={`inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                      post.isStarred
+                                        ? 'border-[#B45309] bg-[#F2ECE1] text-[#B45309]'
+                                        : 'border-[#DDD5C7] bg-white text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                    }`}
+                                  >
+                                    <Star
+                                      className="w-3 h-3"
+                                      fill={
+                                        post.isStarred ? 'currentColor' : 'none'
+                                      }
+                                    />
+                                    <span>
+                                      {post.isStarred ? 'Starred' : 'Star'}
+                                    </span>
+                                  </button>
+
+                                  <a
+                                    href={post.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    aria-label={`Open original post: ${post.title}`}
+                                    className="inline-flex items-center gap-1 border border-[#DDD5C7] bg-white px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917] transition-colors"
+                                  >
+                                    <span>External</span>
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                </div>
+                              </div>
+
+                              {/* Editorial Headline */}
+                              <h2 className="mt-3 font-display text-xl sm:text-2xl font-bold leading-snug tracking-wide text-[#1C1917]">
+                                <button
+                                  id={`open-post-${post.id}`}
+                                  type="button"
+                                  onClick={() => setActivePostId(post.id)}
+                                  className="text-left hover:text-[#1E40AF] transition-colors cursor-pointer"
+                                >
+                                  {post.title}
+                                </button>
+                              </h2>
+
+                              {/* Excerpt */}
+                              {post.summary && (
+                                <p className="mt-2.5 text-[0.98rem] font-reading leading-[1.72] text-[#44403C]">
+                                  {post.summary}
+                                </p>
+                              )}
+
+                              {/* Bottom Action Row: Read in Viewer + Send to Studio Draft */}
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+                                <button
+                                  type="button"
+                                  onClick={() => setActivePostId(post.id)}
+                                  className="text-xs font-display font-bold uppercase tracking-wider text-[#1C1917] underline decoration-[#B45309] underline-offset-4 hover:text-[#1E40AF] transition-colors cursor-pointer"
+                                >
+                                  Read in viewer →
+                                </button>
+
+                                {draftId ? (
+                                  <Link
+                                    href={`/journal/?draft=${encodeURIComponent(draftId)}`}
+                                    className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-[#1E40AF] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1D4ED8] transition-colors"
+                                  >
+                                    <Feather className="w-3 h-3" />
+                                    <span>Open Draft in Studio →</span>
+                                  </Link>
+                                ) : (
+                                  <button
+                                    id={`studio-draft-post-${post.id}`}
+                                    type="button"
+                                    disabled={isSendingDraft}
+                                    onClick={() => handleSendToStudioDraft(post)}
+                                    className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Feather className="w-3 h-3" />
+                                    <span>
+                                      {isSendingDraft
+                                        ? 'Seeding Draft…'
+                                        : 'Send to Studio Draft'}
+                                    </span>
+                                  </button>
+                                )}
+                              </div>
+                            </article>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  )}
+                </section>
+              )}
+
+              {activeTab === 'sources' && (
+                <SourcesManager
+                  sources={sources}
+                  onAddSource={onAddSource}
+                  onUpdateAlertMode={onUpdateAlertMode}
+                  onToggleActive={onToggleSourceActive}
+                />
+              )}
+
+              {activeTab === 'radar' && (
+                <DiscoveryRadar
+                  candidates={candidates}
+                  onPromote={onPromoteCandidate}
+                  onDismiss={onDismissCandidate}
+                />
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* Full-Article Editorial Reader Modal */}
+      <ArticleReaderModal
+        post={activePost}
+        isStarred={activePost?.isStarred ?? false}
+        isPendingStar={
+          activePost ? pendingStarIds.has(activePost.id) : false
+        }
+        draftId={
+          activePost ? (createdDraftsByPostId[activePost.id] ?? null) : null
+        }
+        isSendingDraft={
+          activePost ? sendingDraftIds.has(activePost.id) : false
+        }
+        onToggleStar={handleToggleStar}
+        onSendToStudioDraft={handleSendToStudioDraft}
+        onClose={() => setActivePostId(null)}
+      />
+    </div>
+  );
+}

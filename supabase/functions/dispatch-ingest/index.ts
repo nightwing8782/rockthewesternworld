@@ -1,0 +1,426 @@
+import {
+  createAdminSupabaseClient,
+  verifyDispatchAccess,
+} from '../_shared/auth.ts';
+import { handleCorsPreflight, jsonResponse } from '../_shared/cors.ts';
+import {
+  sendInstantAlertEmail,
+  type DiscoveryNoteCandidate,
+} from '../_shared/email.ts';
+import {
+  fetchAndParseFeed,
+  normalizeDomain,
+  type DispatchOutboundLink,
+  type ParsedFeedPost,
+} from '../_shared/feed-parser.ts';
+
+interface DispatchSourceRow {
+  id: string;
+  name: string;
+  site_url: string;
+  feed_url: string;
+  alert_mode: 'instant' | 'daily_digest';
+  is_active: boolean;
+  last_fetched_at: string | null;
+  created_at: string;
+}
+
+interface DispatchPostRow {
+  id: string;
+  source_id: string;
+  guid: string;
+  title: string;
+  url: string;
+  author: string | null;
+  published_at: string;
+  summary: string | null;
+  content_html: string | null;
+  outbound_links: DispatchOutboundLink[];
+  is_emailed: boolean;
+  is_starred: boolean;
+}
+
+interface CandidateMention {
+  domain: string;
+  samplePostUrl: string;
+  sampleTitle: string | null;
+  foundViaSourceId: string;
+  mentionsInBatch: number;
+}
+
+Deno.serve(async (req: Request) => {
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== 'GET' && req.method !== 'POST') {
+    return jsonResponse({ ok: false, error: 'Method not allowed' }, 405);
+  }
+
+  const startedAt = Date.now();
+
+  try {
+    const supabase = createAdminSupabaseClient();
+    const authError = await verifyDispatchAccess(req, supabase);
+    if (authError) return authError;
+
+    const { data: allSourcesData, error: sourcesError } = await supabase
+      .from('dispatch_sources')
+      .select('*')
+      .order('created_at', { ascending: true });
+
+    if (sourcesError) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: `Failed to load dispatch_sources: ${sourcesError.message}`,
+        },
+        500
+      );
+    }
+
+    const allSources = (allSourcesData ?? []) as DispatchSourceRow[];
+    const subscribedDomains = new Set<string>();
+    for (const src of allSources) {
+      const siteDomain = normalizeDomain(src.site_url);
+      if (siteDomain) subscribedDomains.add(siteDomain);
+      const feedDomain = normalizeDomain(src.feed_url);
+      if (feedDomain) subscribedDomains.add(feedDomain);
+    }
+
+    const activeSources = allSources.filter((s) => s.is_active);
+    const results = [];
+
+    for (const source of activeSources) {
+      try {
+        const parsed = await fetchAndParseFeed(
+          source.feed_url,
+          source.site_url
+        );
+
+        if (parsed.posts.length === 0) {
+          await supabase
+            .from('dispatch_sources')
+            .update({ last_fetched_at: new Date().toISOString() })
+            .eq('id', source.id);
+
+          results.push({
+            sourceId: source.id,
+            sourceName: source.name,
+            alertMode: source.alert_mode,
+            feedUrl: source.feed_url,
+            parsedCount: 0,
+            insertedCount: 0,
+            candidatesTouched: 0,
+            instantAlertsSent: 0,
+          });
+          continue;
+        }
+
+        const guids = parsed.posts.map((p) => p.guid);
+        const urls = parsed.posts.map((p) => p.url);
+
+        const [existingByGuidRes, existingByUrlRes] = await Promise.all([
+          supabase.from('dispatch_posts').select('guid').in('guid', guids),
+          supabase.from('dispatch_posts').select('url').in('url', urls),
+        ]);
+
+        if (existingByGuidRes.error) {
+          throw new Error(
+            `Failed checking existing guids: ${existingByGuidRes.error.message}`
+          );
+        }
+        if (existingByUrlRes.error) {
+          throw new Error(
+            `Failed checking existing urls: ${existingByUrlRes.error.message}`
+          );
+        }
+
+        const existingGuids = new Set(
+          (existingByGuidRes.data ?? []).map((r: { guid: string }) => r.guid)
+        );
+        const existingUrls = new Set(
+          (existingByUrlRes.data ?? []).map((r: { url: string }) => r.url)
+        );
+
+        const seenBatchGuids = new Set<string>();
+        const seenBatchUrls = new Set<string>();
+        const freshPosts: ParsedFeedPost[] = [];
+
+        for (const post of parsed.posts) {
+          if (
+            existingGuids.has(post.guid) ||
+            existingUrls.has(post.url) ||
+            seenBatchGuids.has(post.guid) ||
+            seenBatchUrls.has(post.url)
+          ) {
+            continue;
+          }
+          seenBatchGuids.add(post.guid);
+          seenBatchUrls.add(post.url);
+          freshPosts.push(post);
+        }
+
+        let insertedPosts: DispatchPostRow[] = [];
+        if (freshPosts.length > 0) {
+          const rowsToInsert = freshPosts.map((post) => ({
+            source_id: source.id,
+            guid: post.guid,
+            title: post.title,
+            url: post.url,
+            author: post.author,
+            published_at: post.published_at,
+            summary: post.summary,
+            content_html: post.content_html,
+            outbound_links: post.outbound_links,
+            is_emailed: false,
+            is_starred: false,
+          }));
+
+          const { data: insertedRows, error: insertError } = await supabase
+            .from('dispatch_posts')
+            .insert(rowsToInsert)
+            .select('*');
+
+          if (insertError) {
+            throw new Error(
+              `Failed inserting dispatch_posts: ${insertError.message}`
+            );
+          }
+
+          insertedPosts = (insertedRows ?? []) as DispatchPostRow[];
+        }
+
+        // Aggregate Discovery Radar candidates from newly inserted posts only
+        const candidateMap = new Map<string, CandidateMention>();
+        for (const post of freshPosts) {
+          const domainsInPost = new Set<string>();
+          for (const link of post.outbound_links) {
+            if (subscribedDomains.has(link.domain)) continue;
+            if (domainsInPost.has(link.domain)) continue;
+            domainsInPost.add(link.domain);
+
+            const existing = candidateMap.get(link.domain);
+            if (existing) {
+              existing.mentionsInBatch += 1;
+            } else {
+              candidateMap.set(link.domain, {
+                domain: link.domain,
+                samplePostUrl: link.url,
+                sampleTitle: link.anchor_text || post.title,
+                foundViaSourceId: source.id,
+                mentionsInBatch: 1,
+              });
+            }
+          }
+        }
+
+        let candidatesTouched = 0;
+        const newlyDiscoveredDomains = new Set<string>();
+        const candidateDomains = Array.from(candidateMap.keys());
+
+        if (candidateDomains.length > 0) {
+          const { data: existingCandidates, error: fetchCandidatesErr } =
+            await supabase
+              .from('dispatch_candidates')
+              .select('id, domain, mention_count')
+              .in('domain', candidateDomains);
+
+          if (fetchCandidatesErr) {
+            throw new Error(
+              `Failed querying dispatch_candidates: ${fetchCandidatesErr.message}`
+            );
+          }
+
+          const existingByDomain = new Map(
+            (existingCandidates ?? []).map(
+              (c: { id: string; domain: string; mention_count: number }) => [
+                c.domain,
+                c,
+              ]
+            )
+          );
+
+          const nowIso = new Date().toISOString();
+          const newCandidates = [];
+
+          for (const mention of candidateMap.values()) {
+            const existing = existingByDomain.get(mention.domain);
+            if (existing) {
+              const { error: updateErr } = await supabase
+                .from('dispatch_candidates')
+                .update({
+                  mention_count:
+                    existing.mention_count + mention.mentionsInBatch,
+                  sample_post_url: mention.samplePostUrl,
+                  sample_title: mention.sampleTitle,
+                  found_via_source_id: mention.foundViaSourceId,
+                  last_seen_at: nowIso,
+                })
+                .eq('id', existing.id);
+
+              if (updateErr) {
+                throw new Error(
+                  `Failed updating candidate ${mention.domain}: ${updateErr.message}`
+                );
+              }
+              candidatesTouched += 1;
+            } else {
+              newlyDiscoveredDomains.add(mention.domain);
+              newCandidates.push({
+                domain: mention.domain,
+                sample_post_url: mention.samplePostUrl,
+                sample_title: mention.sampleTitle,
+                found_via_source_id: mention.foundViaSourceId,
+                mention_count: mention.mentionsInBatch,
+                status: 'pending',
+                last_seen_at: nowIso,
+              });
+            }
+          }
+
+          if (newCandidates.length > 0) {
+            const { error: insertCandidatesErr } = await supabase
+              .from('dispatch_candidates')
+              .insert(newCandidates);
+
+            if (insertCandidatesErr) {
+              throw new Error(
+                `Failed inserting dispatch_candidates: ${insertCandidatesErr.message}`
+              );
+            }
+            candidatesTouched += newCandidates.length;
+          }
+        }
+
+        // Send instant Resend alerts for `alert_mode = 'instant'` sources
+        let instantAlertsSent = 0;
+        const instantAlertErrors: string[] = [];
+
+        if (source.alert_mode === 'instant' && insertedPosts.length > 0) {
+          for (const post of insertedPosts) {
+            const postNewCandidates: DiscoveryNoteCandidate[] = [];
+            const seenDomains = new Set<string>();
+
+            for (const link of post.outbound_links ?? []) {
+              if (
+                newlyDiscoveredDomains.has(link.domain) &&
+                !seenDomains.has(link.domain)
+              ) {
+                seenDomains.add(link.domain);
+                postNewCandidates.push({
+                  domain: link.domain,
+                  samplePostUrl: link.url,
+                  sampleTitle: link.anchor_text ?? null,
+                });
+              }
+            }
+
+            try {
+              await sendInstantAlertEmail({
+                sourceName: source.name,
+                sourceSiteUrl: source.site_url,
+                postTitle: post.title,
+                postUrl: post.url,
+                author: post.author,
+                publishedAt: post.published_at,
+                summary: post.summary,
+                newCandidates: postNewCandidates,
+              });
+
+              const { error: markErr } = await supabase
+                .from('dispatch_posts')
+                .update({ is_emailed: true })
+                .eq('id', post.id);
+
+              if (markErr) {
+                instantAlertErrors.push(
+                  `Sent alert for "${post.title}" but failed marking is_emailed=true: ${markErr.message}`
+                );
+              } else {
+                instantAlertsSent += 1;
+              }
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : String(err);
+              instantAlertErrors.push(
+                `Instant alert failed for "${post.title}": ${msg}`
+              );
+            }
+          }
+        }
+
+        const { error: touchErr } = await supabase
+          .from('dispatch_sources')
+          .update({ last_fetched_at: new Date().toISOString() })
+          .eq('id', source.id);
+
+        if (touchErr) {
+          throw new Error(
+            `Failed updating last_fetched_at: ${touchErr.message}`
+          );
+        }
+
+        results.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          alertMode: source.alert_mode,
+          feedUrl: source.feed_url,
+          parsedCount: parsed.posts.length,
+          insertedCount: insertedPosts.length,
+          candidatesTouched,
+          instantAlertsSent,
+          ...(instantAlertErrors.length > 0 ? { instantAlertErrors } : {}),
+        });
+      } catch (err) {
+        results.push({
+          sourceId: source.id,
+          sourceName: source.name,
+          alertMode: source.alert_mode,
+          feedUrl: source.feed_url,
+          parsedCount: 0,
+          insertedCount: 0,
+          candidatesTouched: 0,
+          instantAlertsSent: 0,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const newPostsInserted = results.reduce(
+      (sum, r) => sum + r.insertedCount,
+      0
+    );
+    const candidatesTouched = results.reduce(
+      (sum, r) => sum + r.candidatesTouched,
+      0
+    );
+    const instantAlertsSent = results.reduce(
+      (sum, r) => sum + r.instantAlertsSent,
+      0
+    );
+    const hasErrors = results.some(
+      (r) =>
+        'error' in r ||
+        ('instantAlertErrors' in r &&
+          Array.isArray(r.instantAlertErrors) &&
+          r.instantAlertErrors.length > 0)
+    );
+
+    return jsonResponse({
+      ok: !hasErrors,
+      durationMs: Date.now() - startedAt,
+      sourcesProcessed: activeSources.length,
+      newPostsInserted,
+      candidatesTouched,
+      instantAlertsSent,
+      results,
+    });
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      },
+      500
+    );
+  }
+});
