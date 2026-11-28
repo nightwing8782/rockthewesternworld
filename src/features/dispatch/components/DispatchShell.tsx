@@ -21,6 +21,7 @@ import type {
   DispatchRadarCandidateItem,
   DispatchReaderPost,
   DispatchSource,
+  DispatchSourceType,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
 import {
@@ -73,12 +74,17 @@ interface DispatchShellProps {
   onAddSource: (input: {
     siteUrl: string;
     alertMode: DispatchAlertMode;
+    sourceType?: DispatchSourceType;
     manualFeedUrl?: string;
     manualName?: string;
   }) => Promise<DispatchActionResult<DispatchSource>>;
   onUpdateAlertMode: (
     sourceId: string,
     alertMode: DispatchAlertMode
+  ) => Promise<DispatchActionResult<DispatchSource>>;
+  onUpdateSourceType: (
+    sourceId: string,
+    sourceType: DispatchSourceType
   ) => Promise<DispatchActionResult<DispatchSource>>;
   onToggleSourceActive: (
     sourceId: string,
@@ -138,6 +144,7 @@ export function DispatchShell({
   onMarkManyRead,
   onAddSource,
   onUpdateAlertMode,
+  onUpdateSourceType,
   onToggleSourceActive,
   onPromoteCandidate,
   onDismissCandidate,
@@ -166,6 +173,9 @@ export function DispatchShell({
     return hasAddUrl ? 'sources' : 'feed';
   });
   const [readFilter, setReadFilter] = useState<'unread' | 'all'>('unread');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'editorial' | 'social'>(
+    'all'
+  );
   const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<Set<string>>(new Set());
@@ -270,11 +280,26 @@ export function DispatchShell({
     [posts, activePostId]
   );
 
+  const filterableSources = useMemo(() => {
+    if (typeFilter === 'social') {
+      return sources.filter((s) => s.source_type === 'social');
+    }
+    if (typeFilter === 'editorial') {
+      return sources.filter((s) => s.source_type !== 'social');
+    }
+    return sources;
+  }, [sources, typeFilter]);
+
   const visiblePosts = useMemo(() => {
     let list = posts;
     if (activeTab === 'starred') {
       list = list.filter((p) => p.isStarred);
     } else if (activeTab === 'feed') {
+      if (typeFilter === 'social') {
+        list = list.filter((p) => p.sourceType === 'social');
+      } else if (typeFilter === 'editorial') {
+        list = list.filter((p) => p.sourceType !== 'social');
+      }
       if (selectedSourceId !== 'all') {
         list = list.filter((p) => p.sourceId === selectedSourceId);
       }
@@ -283,7 +308,7 @@ export function DispatchShell({
       }
     }
     return list;
-  }, [posts, activeTab, selectedSourceId, readFilter]);
+  }, [posts, activeTab, typeFilter, selectedSourceId, readFilter]);
 
   const handleSyncFeedsNow = async () => {
     setStatusNotice(null);
@@ -588,39 +613,93 @@ export function DispatchShell({
                       : 'Chronological dispatch feed'
                   }
                 >
-                  {/* Quiet Unread / All bar & writer filter on Dispatch Feed (zero unread-count badges) */}
+                  {/* Quiet Unread / All + Content Type bar & writer filter on Dispatch Feed */}
                   {activeTab === 'feed' && (
                     <div className="mb-6 space-y-3 border-b border-[#DDD5C7] pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div
-                          role="group"
-                          aria-label="Filter dispatches by read status"
-                          className="inline-flex border border-[#1C1917] bg-white"
-                        >
-                          <button
-                            id="filter-read-unread"
-                            type="button"
-                            onClick={() => setReadFilter('unread')}
-                            className={`px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
-                              readFilter === 'unread'
-                                ? 'bg-[#1C1917] text-[#FAF8F5]'
-                                : 'text-[#57534E] hover:text-[#1C1917]'
-                            }`}
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div
+                            role="group"
+                            aria-label="Filter dispatches by read status"
+                            className="inline-flex border border-[#1C1917] bg-white"
                           >
-                            Unread
-                          </button>
-                          <button
-                            id="filter-read-all"
-                            type="button"
-                            onClick={() => setReadFilter('all')}
-                            className={`border-l border-[#1C1917] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
-                              readFilter === 'all'
-                                ? 'bg-[#1C1917] text-[#FAF8F5]'
-                                : 'text-[#57534E] hover:text-[#1C1917]'
-                            }`}
+                            <button
+                              id="filter-read-unread"
+                              type="button"
+                              onClick={() => setReadFilter('unread')}
+                              className={`px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                                readFilter === 'unread'
+                                  ? 'bg-[#1C1917] text-[#FAF8F5]'
+                                  : 'text-[#57534E] hover:text-[#1C1917]'
+                              }`}
+                            >
+                              Unread
+                            </button>
+                            <button
+                              id="filter-read-all"
+                              type="button"
+                              onClick={() => setReadFilter('all')}
+                              className={`border-l border-[#1C1917] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                                readFilter === 'all'
+                                  ? 'bg-[#1C1917] text-[#FAF8F5]'
+                                  : 'text-[#57534E] hover:text-[#1C1917]'
+                              }`}
+                            >
+                              All
+                            </button>
+                          </div>
+
+                          <div
+                            role="group"
+                            aria-label="Filter dispatches by content type"
+                            className="inline-flex border border-[#DDD5C7] bg-white"
                           >
-                            All
-                          </button>
+                            <button
+                              id="filter-type-all"
+                              type="button"
+                              onClick={() => {
+                                setTypeFilter('all');
+                                setSelectedSourceId('all');
+                              }}
+                              className={`px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                                typeFilter === 'all'
+                                  ? 'bg-[#F2ECE1] text-[#1C1917]'
+                                  : 'text-[#66615C] hover:text-[#1C1917]'
+                              }`}
+                            >
+                              All Types
+                            </button>
+                            <button
+                              id="filter-type-editorial"
+                              type="button"
+                              onClick={() => {
+                                setTypeFilter('editorial');
+                                setSelectedSourceId('all');
+                              }}
+                              className={`border-l border-[#DDD5C7] px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                                typeFilter === 'editorial'
+                                  ? 'bg-[#F2ECE1] text-[#1C1917]'
+                                  : 'text-[#66615C] hover:text-[#1C1917]'
+                              }`}
+                            >
+                              Essays
+                            </button>
+                            <button
+                              id="filter-type-social"
+                              type="button"
+                              onClick={() => {
+                                setTypeFilter('social');
+                                setSelectedSourceId('all');
+                              }}
+                              className={`border-l border-[#DDD5C7] px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                                typeFilter === 'social'
+                                  ? 'bg-[#F2ECE1] text-[#1E40AF]'
+                                  : 'text-[#66615C] hover:text-[#1E40AF]'
+                              }`}
+                            >
+                              Social
+                            </button>
+                          </div>
                         </div>
 
                         {readFilter === 'unread' && visiblePosts.length > 0 && (
@@ -639,7 +718,7 @@ export function DispatchShell({
                         )}
                       </div>
 
-                      {sources.length > 1 && (
+                      {filterableSources.length > 1 && (
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-serif">
                           <button
                             id="filter-source-all"
@@ -651,9 +730,11 @@ export function DispatchShell({
                                 : 'text-[#66615C] hover:text-[#1C1917]'
                             }`}
                           >
-                            All Writers
+                            {typeFilter === 'social'
+                              ? 'All Social VIPs'
+                              : 'All Writers'}
                           </button>
-                          {sources.map((src) => (
+                          {filterableSources.map((src) => (
                             <button
                               key={src.id}
                               id={`filter-source-${src.id}`}
@@ -678,16 +759,22 @@ export function DispatchShell({
                       <p className="font-display text-lg font-bold uppercase tracking-wider text-[#1C1917]">
                         {activeTab === 'starred'
                           ? 'No starred articles yet'
-                          : readFilter === 'unread' && posts.length > 0
-                            ? 'All caught up'
-                            : 'No dispatches ingested yet'}
+                          : typeFilter === 'social' &&
+                              posts.every((p) => p.sourceType !== 'social')
+                            ? 'No social VIPs yet'
+                            : readFilter === 'unread' && posts.length > 0
+                              ? 'All caught up'
+                              : 'No dispatches ingested yet'}
                       </p>
                       <p className="mx-auto mt-2 max-w-md text-sm font-serif text-[#57534E]">
                         {activeTab === 'starred'
                           ? 'Star any post from your Dispatch Feed to preserve it in your permanent reading archive.'
-                          : readFilter === 'unread' && posts.length > 0
-                            ? 'Everything on your reading wire has been read. Switch to All to revisit earlier dispatches.'
-                            : 'Click "Sync Feeds Now" above to invoke the dispatch-ingest Supabase Edge Function and pull the latest posts from your VIP writers.'}
+                          : typeFilter === 'social' &&
+                              posts.every((p) => p.sourceType !== 'social')
+                            ? 'Add any Bluesky profile URL (or Threads/X RSS bridge) under VIP Sources to follow short-form updates here with @-replies filtered out.'
+                            : readFilter === 'unread' && posts.length > 0
+                              ? 'Everything on your reading wire has been read. Switch to All to revisit earlier dispatches.'
+                              : 'Click "Sync Feeds Now" above to invoke the dispatch-ingest Supabase Edge Function and pull the latest posts from your VIP writers.'}
                       </p>
                       {activeTab === 'feed' &&
                         readFilter === 'unread' &&
@@ -733,6 +820,11 @@ export function DispatchShell({
                                   >
                                     {post.sourceName}
                                   </a>
+                                  {post.sourceType === 'social' && (
+                                    <span className="inline-flex items-center border border-[#1E40AF]/40 bg-[#FAF8F5] px-1.5 py-0.5 text-[9px] font-display font-bold tracking-[0.16em] uppercase text-[#1E40AF]">
+                                      Social
+                                    </span>
+                                  )}
                                   <span className="text-[#DDD5C7]">◆</span>
                                   <time
                                     dateTime={post.publishedAt}
@@ -885,6 +977,7 @@ export function DispatchShell({
                   onSyncNow={() => onSyncFeedsNow()}
                   onAddSource={onAddSource}
                   onUpdateAlertMode={onUpdateAlertMode}
+                  onUpdateSourceType={onUpdateSourceType}
                   onToggleActive={onToggleSourceActive}
                 />
               )}

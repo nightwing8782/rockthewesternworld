@@ -35,9 +35,9 @@
 * **Inbound Email Webhook (`supabase/functions/dispatch-email-ingest`):** Route forwarded full-text issues from allowlisted paid newsletters (*Puck*, *Platformer*, *Off Message*, *Law Dork*, *Lenny's Newsletter*, *Foreign Policy Briefs*, Patreon creators) via Resend Inbound (`email.received` + Svix signature verification) straight into `dispatch_posts`.
 * **Authenticated Browser Clipper (`supabase/functions/dispatch-clip`):** Use a CSP-proof inline bookmarklet + `/dispatch/?clip=1` `postMessage` receiver to capture unlocked full-text articles from logged-in magazine and newspaper sessions (*The New York Times*, *The Atlantic*, *Vanity Fair*, *The New Yorker*, *WIRED*, *Harper's*, *The Paris Review*, *NYRB*, *National Geographic*, *Foreign Policy*, *Medium*, etc.).
 
-### V1.5 — Social VIP Aggregator (Bluesky, Threads & X)
-* Add a `source_type` field (`'blog' | 'newsletter' | 'social'`) to `dispatch_sources` so short-form updates can be filtered separately from long-form essays.
-* Filter out `@`-replies on Bluesky (`/rss`) and Threads/X RSS bridges, generate clean short titles, and bundle social updates into a **"Social Dispatches"** section at the bottom of the morning digest.
+### V1.5 — Social VIP Aggregator (Bluesky, Threads & X) *(Shipped)*
+* Add a `source_type` field (`'blog' | 'newsletter' | 'social'`) to `dispatch_sources` so short-form updates can be filtered separately from long-form essays (`All Types | Essays | Social`).
+* Native Bluesky `/rss` auto-discovery, `@`-reply filtering on Bluesky and Threads/X RSS bridges, clean short editorial title generation, and a dedicated **"Social Dispatches"** section at the bottom of the morning digest.
 
 ### V2.0 — Semantic "More Like This" Discovery
 * Store `pgvector` embeddings for starred posts in `dispatch_posts`.

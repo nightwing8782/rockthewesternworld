@@ -43,6 +43,7 @@ export default function DispatchReaderPage() {
       onMarkManyRead={dispatch.markManyRead}
       onAddSource={dispatch.addSource}
       onUpdateAlertMode={dispatch.updateSourceAlertMode}
+      onUpdateSourceType={dispatch.updateSourceType}
       onToggleSourceActive={dispatch.toggleSourceActive}
       onPromoteCandidate={dispatch.promoteCandidate}
       onDismissCandidate={dispatch.dismissCandidate}

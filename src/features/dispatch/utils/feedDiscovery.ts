@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/client';
+import type { DispatchSourceType } from '@/types/dispatch';
 
 /**
  * URL normalization and RSS/Atom feed discovery for Rock The Western World's
@@ -26,10 +27,37 @@ export function normalizeHttpUrl(raw: string): string | null {
   }
 }
 
+export function inferSourceType(
+  siteUrl: string,
+  feedUrl?: string | null
+): DispatchSourceType {
+  const combined = `${siteUrl} ${feedUrl ?? ''}`.toLowerCase();
+
+  if (
+    /(?:^|\/\/|\.)(?:bsky\.app|threads\.net|threads\.com|x\.com|twitter\.com|nitter\.|xcancel\.com|mastodon\.|mas\.to|hachyderm\.io|mstdn\.social|infosec\.exchange|journa\.host|fosstodon\.org)/.test(
+      combined
+    ) ||
+    /rsshub\.app\/(?:twitter|x|threads|bsky|bluesky|mastodon)/i.test(combined) ||
+    /\/profile\/[^/]+\/rss\b/i.test(combined)
+  ) {
+    return 'social';
+  }
+
+  if (
+    combined.includes('email://') ||
+    /(?:substack\.com|patreon\.com|beehiiv\.com|buttondown\.email|puck\.news)/.test(
+      combined
+    )
+  ) {
+    return 'newsletter';
+  }
+
+  return 'blog';
+}
+
 /**
- * Derives a clean publication homepage URL from any shared article URL
- * (e.g. `https://writer.substack.com/p/essay` → `https://writer.substack.com/`),
- * preserving author-scoped paths on multi-author hosts like `medium.com/@author`.
+ * Derives a clean publication or profile homepage URL from any shared URL,
+ * preserving handle-scoped paths on Bluesky, Threads, X, Mastodon, Medium, and Substack.
  */
 export function deriveSiteHomeUrl(raw: string): string | null {
   const normalized = normalizeHttpUrl(raw);
@@ -39,11 +67,35 @@ export function deriveSiteHomeUrl(raw: string): string | null {
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     const segments = parsed.pathname.split('/').filter(Boolean);
 
+    if (host === 'bsky.app' && segments[0] === 'profile' && segments[1]) {
+      return `https://bsky.app/profile/${segments[1]}`;
+    }
+
     if (
-      (host === 'medium.com' || host === 'substack.com') &&
+      (host === 'threads.net' ||
+        host === 'threads.com' ||
+        host === 'medium.com' ||
+        host === 'substack.com') &&
       segments[0]?.startsWith('@')
     ) {
-      return `${parsed.origin}/${segments[0]}/`;
+      return `${parsed.origin}/${segments[0]}`;
+    }
+
+    if (
+      (host === 'x.com' ||
+        host === 'twitter.com' ||
+        host === 'xcancel.com' ||
+        host.startsWith('nitter.')) &&
+      segments[0] &&
+      !/^(?:home|explore|search|i|intent|notifications|messages|settings)$/i.test(
+        segments[0]
+      )
+    ) {
+      return `${parsed.origin}/${segments[0]}`;
+    }
+
+    if (segments[0]?.startsWith('@')) {
+      return `${parsed.origin}/${segments[0].replace(/\.rss$/i, '')}`;
     }
 
     return `${parsed.origin}/`;
@@ -54,7 +106,22 @@ export function deriveSiteHomeUrl(raw: string): string | null {
 
 export function extractHostnameLabel(url: string): string {
   try {
-    return new URL(url).hostname.replace(/^www\./, '');
+    const parsed = new URL(url);
+    const host = parsed.hostname.replace(/^www\./, '');
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (host === 'bsky.app' && segments[0] === 'profile' && segments[1]) {
+      return `@${segments[1]}`;
+    }
+    if (
+      (host === 'threads.net' || host === 'threads.com') &&
+      segments[0]?.startsWith('@')
+    ) {
+      return `${segments[0]} (Threads)`;
+    }
+    if ((host === 'x.com' || host === 'twitter.com') && segments[0]) {
+      return `@${segments[0]} (X)`;
+    }
+    return host;
   } catch {
     return url;
   }
@@ -64,6 +131,7 @@ export interface BrowserFeedDiscoveryResult {
   feedUrl: string | null;
   siteTitle: string | null;
   siteUrl: string | null;
+  sourceType?: DispatchSourceType;
 }
 
 const FEED_MIME_TYPES = new Set([
@@ -144,7 +212,7 @@ function extractFeedAndTitleFromHtml(
 
 /**
  * Attempts to auto-detect an RSS/Atom `<link rel="alternate">` and publication
- * title from any blog homepage or shared article URL in the browser.
+ * title from any blog homepage, Bluesky profile, or shared article URL.
  */
 export async function discoverFeedInBrowser(
   rawUrl: string
@@ -163,14 +231,43 @@ export async function discoverFeedInBrowser(
       body: { discoverUrl: normalizedInputUrl },
     });
     if (!error && data && data.mode === 'discover') {
+      const resolvedSite =
+        typeof data.siteUrl === 'string' ? data.siteUrl : homeUrl;
+      const resolvedFeed =
+        typeof data.feedUrl === 'string' ? data.feedUrl : null;
+      const resolvedType: DispatchSourceType =
+        data.sourceType === 'social' ||
+        data.sourceType === 'newsletter' ||
+        data.sourceType === 'blog'
+          ? data.sourceType
+          : inferSourceType(resolvedSite, resolvedFeed);
       return {
-        feedUrl: typeof data.feedUrl === 'string' ? data.feedUrl : null,
+        feedUrl: resolvedFeed,
         siteTitle: typeof data.siteTitle === 'string' ? data.siteTitle : null,
-        siteUrl: typeof data.siteUrl === 'string' ? data.siteUrl : homeUrl,
+        siteUrl: resolvedSite,
+        sourceType: resolvedType,
       };
     }
   } catch {
-    // Fall through to client-side proxy fallback if Edge Function isn't updated yet
+    // Fall through to client-side fallback if Edge Function isn't updated yet
+  }
+
+  // Client-side Bluesky fallback if Edge Function isn't redeployed yet
+  try {
+    const parsed = new URL(normalizedInputUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    if (host === 'bsky.app' && segs[0] === 'profile' && segs[1]) {
+      const profileUrl = `https://bsky.app/profile/${segs[1]}`;
+      return {
+        feedUrl: `${profileUrl}/rss`,
+        siteTitle: `@${segs[1]}`,
+        siteUrl: profileUrl,
+        sourceType: 'social',
+      };
+    }
+  } catch {
+    // Continue to generic fallback
   }
 
   const isDeepPath = normalizedInputUrl !== homeUrl;

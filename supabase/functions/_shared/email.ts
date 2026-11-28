@@ -46,6 +46,7 @@ export interface DigestCandidateItem {
 export interface DailyDigestPayload {
   editionDate: string;
   sourceGroups: DigestSourceGroup[];
+  socialGroups?: DigestSourceGroup[];
   candidates?: DigestCandidateItem[];
 }
 
@@ -225,10 +226,17 @@ export function renderDailyDigestEmail(payload: DailyDigestPayload): {
   html: string;
   text: string;
 } {
-  const totalPosts = payload.sourceGroups.reduce(
+  const socialGroups = payload.socialGroups ?? [];
+  const editorialPostsCount = payload.sourceGroups.reduce(
     (sum, g) => sum + g.posts.length,
     0
   );
+  const socialPostsCount = socialGroups.reduce(
+    (sum, g) => sum + g.posts.length,
+    0
+  );
+  const totalPosts = editorialPostsCount + socialPostsCount;
+  const totalSources = payload.sourceGroups.length + socialGroups.length;
   const subject = `Daily Dispatch (${payload.editionDate}) — ${totalPosts} new ${
     totalPosts === 1 ? 'post' : 'posts'
   }`;
@@ -264,6 +272,42 @@ export function renderDailyDigestEmail(payload: DailyDigestPayload): {
       </div>`
     )
     .join('<hr style="border:none;border-top:1px solid #DDD5C7;margin:24px 0;" />');
+
+  const socialHtml =
+    socialGroups.length > 0
+      ? `${payload.sourceGroups.length > 0 ? '<hr style="border:none;border-top:2px solid #1C1917;margin:28px 0 20px;" />' : ''}
+         <div>
+           <p style="font-family:Helvetica,Arial,sans-serif;font-size:11px;font-weight:700;letter-spacing:0.18em;text-transform:uppercase;color:#B45309;margin:0 0 4px;">
+             ◆ SOCIAL DISPATCHES
+           </p>
+           <p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;color:#57534E;margin:0 0 16px;">
+             Short-form updates from your VIP social voices (replies filtered)
+           </p>
+           ${socialGroups
+             .map(
+               (group, gIdx) => `
+               <div style="margin-bottom:${gIdx < socialGroups.length - 1 ? '18px' : '0'};padding:14px 16px;background:#FFFFFF;border:1px solid #DDD5C7;">
+                 <p style="font-family:Helvetica,Arial,sans-serif;font-size:12px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;margin:0 0 10px;">
+                   <a href="${escapeHtml(group.sourceSiteUrl)}" style="color:#1C1917;text-decoration:none;">${escapeHtml(group.sourceName)}</a>
+                 </p>
+                 ${group.posts
+                   .map(
+                     (post, pIdx) => `
+                     <div style="${pIdx < group.posts.length - 1 ? 'padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid #EDE7DC;' : ''}">
+                       <p style="font-size:14px;line-height:1.55;color:#292524;margin:0 0 4px;">
+                         ${escapeHtml(post.summary || post.title)}
+                       </p>
+                       <p style="font-family:Helvetica,Arial,sans-serif;font-size:11px;color:#78716C;margin:0;">
+                         ${escapeHtml(formatPostTimestamp(post.publishedAt))} · <a href="${escapeHtml(post.url)}" style="color:#1E40AF;font-weight:700;text-decoration:none;">View post →</a>
+                       </p>
+                     </div>`
+                   )
+                   .join('')}
+               </div>`
+             )
+             .join('')}
+         </div>`
+      : '';
 
   const radarHtml =
     topCandidates.length > 0
@@ -305,10 +349,11 @@ export function renderDailyDigestEmail(payload: DailyDigestPayload): {
       </p>
       <h1 style="font-size:26px;line-height:1.2;font-weight:700;margin:0 0 6px;">${escapeHtml(payload.editionDate)}</h1>
       <p style="font-family:Helvetica,Arial,sans-serif;font-size:13px;color:#66615C;margin:0;">
-        ${totalPosts} ${totalPosts === 1 ? 'article' : 'articles'} across ${payload.sourceGroups.length} ${payload.sourceGroups.length === 1 ? 'source' : 'sources'}
+        ${totalPosts} ${totalPosts === 1 ? 'dispatch' : 'dispatches'} across ${totalSources} ${totalSources === 1 ? 'source' : 'sources'}
       </p>
       <hr style="border:none;border-top:2px solid #1C1917;margin:16px 0 24px;" />
       ${groupsHtml}
+      ${socialHtml}
       ${radarHtml}
       <hr style="border:none;border-top:1px solid #DDD5C7;margin:28px 0 16px;" />
       <p style="font-family:Helvetica,Arial,sans-serif;font-size:11px;color:#78716C;margin:0;">
@@ -321,7 +366,7 @@ export function renderDailyDigestEmail(payload: DailyDigestPayload): {
 
   const textLines: string[] = [
     `DAILY DISPATCH — ${payload.editionDate}`,
-    `${totalPosts} ${totalPosts === 1 ? 'article' : 'articles'} across ${payload.sourceGroups.length} ${payload.sourceGroups.length === 1 ? 'source' : 'sources'}`,
+    `${totalPosts} ${totalPosts === 1 ? 'dispatch' : 'dispatches'} across ${totalSources} ${totalSources === 1 ? 'source' : 'sources'}`,
     '',
   ];
 
@@ -332,6 +377,18 @@ export function renderDailyDigestEmail(payload: DailyDigestPayload): {
       if (post.summary) textLines.push(`  ${post.summary}`);
       textLines.push(`  ${post.url}`);
       textLines.push('');
+    }
+  }
+
+  if (socialGroups.length > 0) {
+    textLines.push('=== SOCIAL DISPATCHES ===');
+    for (const group of socialGroups) {
+      textLines.push(`-- ${group.sourceName} --`);
+      for (const post of group.posts) {
+        textLines.push(`* ${post.summary || post.title}`);
+        textLines.push(`  ${post.url}`);
+        textLines.push('');
+      }
     }
   }
 

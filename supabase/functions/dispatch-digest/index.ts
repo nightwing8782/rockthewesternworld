@@ -56,7 +56,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: allSources, error: sourcesError } = await supabase
       .from('dispatch_sources')
-      .select('id, name, site_url, alert_mode, is_active');
+      .select('id, name, site_url, alert_mode, source_type, is_active');
 
     if (sourcesError) {
       return jsonResponse(
@@ -73,6 +73,7 @@ Deno.serve(async (req: Request) => {
       name: string;
       site_url: string;
       alert_mode: 'instant' | 'daily_digest';
+      source_type?: 'blog' | 'newsletter' | 'social';
       is_active: boolean;
     };
 
@@ -165,13 +166,17 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const groupMap = new Map<string, DigestSourceGroup>();
+    const editorialGroupMap = new Map<string, DigestSourceGroup>();
+    const socialGroupMap = new Map<string, DigestSourceGroup>();
 
     for (const post of unemailedPosts) {
       const source = sourceById.get(post.source_id);
       if (!source) continue;
 
-      let group = groupMap.get(source.id);
+      const targetMap =
+        source.source_type === 'social' ? socialGroupMap : editorialGroupMap;
+
+      let group = targetMap.get(source.id);
       if (!group) {
         group = {
           sourceId: source.id,
@@ -179,7 +184,7 @@ Deno.serve(async (req: Request) => {
           sourceSiteUrl: source.site_url,
           posts: [],
         };
-        groupMap.set(source.id, group);
+        targetMap.set(source.id, group);
       }
 
       group.posts.push({
@@ -192,7 +197,8 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const sourceGroups = Array.from(groupMap.values());
+    const sourceGroups = Array.from(editorialGroupMap.values());
+    const socialGroups = Array.from(socialGroupMap.values());
     const candidates: DigestCandidateItem[] = (
       (candidatesRes.data ?? []) as PendingCandidate[]
     ).map((candidate) => ({
@@ -207,7 +213,7 @@ Deno.serve(async (req: Request) => {
     }));
 
     const editionDate = formatEditionDate();
-    const emailPayload = { editionDate, sourceGroups, candidates };
+    const emailPayload = { editionDate, sourceGroups, socialGroups, candidates };
 
     if (dryRun) {
       const rendered = renderDailyDigestEmail(emailPayload);
@@ -220,6 +226,7 @@ Deno.serve(async (req: Request) => {
         subject: rendered.subject,
         postCount: unemailedPosts.length,
         sourceCount: sourceGroups.length,
+        socialSourceCount: socialGroups.length,
         candidateCount: candidates.length,
         htmlLength: rendered.html.length,
         textPreview: rendered.text.slice(0, 800),
@@ -256,6 +263,7 @@ Deno.serve(async (req: Request) => {
       editionDate,
       postCount: emailedPostIds.length,
       sourceCount: sourceGroups.length,
+      socialSourceCount: socialGroups.length,
       candidateCount: candidates.length,
       markedEmailedCount: emailedPostIds.length,
     });

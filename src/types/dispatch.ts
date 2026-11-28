@@ -8,6 +8,8 @@ export type DispatchAlertMode = 'instant' | 'daily_digest';
 
 export type DispatchCaptureMethod = 'rss' | 'email' | 'clip';
 
+export type DispatchSourceType = 'blog' | 'newsletter' | 'social';
+
 export type DispatchDiscoveryStatus = 'pending' | 'subscribed' | 'dismissed';
 
 export type DispatchJson =
@@ -27,7 +29,7 @@ export interface DispatchOutboundLink {
 }
 
 /**
- * Row model for `public.dispatch_sources` (VIP writers & RSS/Email/Clipped sources).
+ * Row model for `public.dispatch_sources` (VIP writers & RSS/Email/Clipped/Social sources).
  */
 export interface DispatchSource {
   id: string;
@@ -36,6 +38,7 @@ export interface DispatchSource {
   feed_url: string;
   alert_mode: DispatchAlertMode;
   capture_method?: DispatchCaptureMethod;
+  source_type?: DispatchSourceType;
   inbound_sender_pattern?: string | null;
   is_active: boolean;
   last_fetched_at: string | null;
@@ -50,6 +53,7 @@ export interface DispatchSourceInsert {
   feed_url: string;
   alert_mode?: DispatchAlertMode;
   capture_method?: DispatchCaptureMethod;
+  source_type?: DispatchSourceType;
   inbound_sender_pattern?: string | null;
   is_active?: boolean;
   last_fetched_at?: string | null;
@@ -64,6 +68,7 @@ export interface DispatchSourceUpdate {
   feed_url?: string;
   alert_mode?: DispatchAlertMode;
   capture_method?: DispatchCaptureMethod;
+  source_type?: DispatchSourceType;
   inbound_sender_pattern?: string | null;
   is_active?: boolean;
   last_fetched_at?: string | null;
@@ -172,6 +177,7 @@ export interface DispatchReaderPost {
   sourceId: string;
   sourceName: string;
   sourceSiteUrl: string;
+  sourceType: DispatchSourceType;
   title: string;
   url: string;
   author: string | null;

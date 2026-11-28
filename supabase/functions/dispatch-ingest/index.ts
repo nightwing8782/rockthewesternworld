@@ -27,6 +27,7 @@ interface DispatchSourceRow {
   alert_mode: 'instant' | 'daily_digest';
   is_active: boolean;
   capture_method?: 'rss' | 'email' | 'clip';
+  source_type?: 'blog' | 'newsletter' | 'social';
   last_fetched_at: string | null;
   blogroll_scanned_at?: string | null;
   created_at: string;
@@ -89,6 +90,7 @@ function shouldScanBlogroll(
   source: DispatchSourceRow,
   forceBlogrollScan: boolean
 ): boolean {
+  if (source.source_type === 'social') return false;
   if (forceBlogrollScan) return true;
   if (!source.blogroll_scanned_at) return true;
   const lastMs = Date.parse(source.blogroll_scanned_at);
@@ -170,7 +172,8 @@ Deno.serve(async (req: Request) => {
       try {
         const parsed = await fetchAndParseFeed(
           source.feed_url,
-          source.site_url
+          source.site_url,
+          { sourceType: source.source_type }
         );
 
         let insertedPosts: DispatchPostRow[] = [];

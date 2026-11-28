@@ -11,11 +11,13 @@ import type {
   DispatchRadarCandidateItem,
   DispatchReaderPost,
   DispatchSource,
+  DispatchSourceType,
 } from '@/types/dispatch';
 import {
   deriveSiteHomeUrl,
   discoverFeedInBrowser,
   extractHostnameLabel,
+  inferSourceType,
   normalizeHttpUrl,
 } from '../utils/feedDiscovery';
 import { createStudioDraftFromDispatchPost } from '../utils/studioDraft';
@@ -77,6 +79,9 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         sourceId: post.source_id,
         sourceName: source?.name ?? 'Unknown Source',
         sourceSiteUrl: source?.site_url ?? post.url,
+        sourceType:
+          source?.source_type ??
+          inferSourceType(source?.site_url ?? post.url, source?.feed_url),
         title: post.title,
         url: post.url,
         author: post.author,
@@ -303,6 +308,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     async (input: {
       siteUrl: string;
       alertMode: DispatchAlertMode;
+      sourceType?: DispatchSourceType;
       manualFeedUrl?: string;
       manualName?: string;
     }): Promise<DispatchActionResult<DispatchSource>> => {
@@ -320,6 +326,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         ? normalizeHttpUrl(input.manualFeedUrl)
         : null;
       let resolvedName = input.manualName?.trim() || '';
+      let discoveredType: DispatchSourceType | undefined;
 
       if (input.manualFeedUrl?.trim() && !feedUrl) {
         return {
@@ -337,6 +344,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         if (!resolvedName && discovered.siteTitle) {
           resolvedName = discovered.siteTitle;
         }
+        discoveredType = discovered.sourceType;
       }
 
       if (!feedUrl) {
@@ -351,6 +359,11 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         resolvedName = extractHostnameLabel(resolvedSiteUrl);
       }
 
+      const resolvedSourceType: DispatchSourceType =
+        input.sourceType ??
+        discoveredType ??
+        inferSourceType(resolvedSiteUrl, feedUrl);
+
       try {
         const supabase = createClient();
         const { data, error } = await supabase
@@ -360,6 +373,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
             site_url: resolvedSiteUrl,
             feed_url: feedUrl,
             alert_mode: input.alertMode,
+            source_type: resolvedSourceType,
             is_active: true,
           })
           .select('*')
@@ -396,6 +410,70 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       }
     },
     []
+  );
+
+  const updateSourceType = useCallback(
+    async (
+      sourceId: string,
+      sourceType: DispatchSourceType
+    ): Promise<DispatchActionResult<DispatchSource>> => {
+      const previous = sources.find((s) => s.id === sourceId);
+      setSources((prev) =>
+        prev.map((s) =>
+          s.id === sourceId ? { ...s, source_type: sourceType } : s
+        )
+      );
+      setPosts((prev) =>
+        prev.map((p) => (p.sourceId === sourceId ? { ...p, sourceType } : p))
+      );
+
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase
+          .from('dispatch_sources')
+          .update({ source_type: sourceType })
+          .eq('id', sourceId)
+          .select('*')
+          .single();
+
+        if (error) {
+          if (previous) {
+            setSources((prev) =>
+              prev.map((s) => (s.id === sourceId ? previous : s))
+            );
+            const prevType = previous.source_type ?? 'blog';
+            setPosts((prev) =>
+              prev.map((p) =>
+                p.sourceId === sourceId ? { ...p, sourceType: prevType } : p
+              )
+            );
+          }
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: data as DispatchSource };
+      } catch (err) {
+        if (previous) {
+          setSources((prev) =>
+            prev.map((s) => (s.id === sourceId ? previous : s))
+          );
+          const prevType = previous.source_type ?? 'blog';
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.sourceId === sourceId ? { ...p, sourceType: prevType } : p
+            )
+          );
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to update source type.',
+        };
+      }
+    },
+    [sources]
   );
 
   const updateSourceAlertMode = useCallback(
@@ -803,6 +881,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     markManyRead,
     addSource,
     updateSourceAlertMode,
+    updateSourceType,
     toggleSourceActive,
     promoteCandidate,
     dismissCandidate,

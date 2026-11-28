@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Mail,
+  MessageSquare,
   RefreshCw,
   Scissors,
   Smartphone,
@@ -15,6 +16,7 @@ import type {
   DispatchAlertMode,
   DispatchCaptureMethod,
   DispatchSource,
+  DispatchSourceType,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
 import {
@@ -25,6 +27,7 @@ import {
   deriveSiteHomeUrl,
   discoverFeedInBrowser,
   extractHostnameLabel,
+  inferSourceType,
 } from '../utils/feedDiscovery';
 
 const QUICK_ADD_PREFIX = 'https://rockthewesternworld.com/dispatch/?addUrl=';
@@ -72,12 +75,17 @@ interface SourcesManagerProps {
   onAddSource: (input: {
     siteUrl: string;
     alertMode: DispatchAlertMode;
+    sourceType?: DispatchSourceType;
     manualFeedUrl?: string;
     manualName?: string;
   }) => Promise<DispatchActionResult<DispatchSource>>;
   onUpdateAlertMode: (
     sourceId: string,
     alertMode: DispatchAlertMode
+  ) => Promise<DispatchActionResult<DispatchSource>>;
+  onUpdateSourceType: (
+    sourceId: string,
+    sourceType: DispatchSourceType
   ) => Promise<DispatchActionResult<DispatchSource>>;
   onToggleActive: (
     sourceId: string,
@@ -108,10 +116,15 @@ export function SourcesManager({
   onSyncNow,
   onAddSource,
   onUpdateAlertMode,
+  onUpdateSourceType,
   onToggleActive,
 }: SourcesManagerProps) {
   const [siteUrl, setSiteUrl] = useState(() => quickAddUrl ?? '');
   const [alertMode, setAlertMode] = useState<DispatchAlertMode>('daily_digest');
+  const [sourceType, setSourceType] = useState<DispatchSourceType>(() =>
+    quickAddUrl ? inferSourceType(quickAddUrl) : 'blog'
+  );
+  const [typeManuallyChosen, setTypeManuallyChosen] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualFeedUrl, setManualFeedUrl] = useState('');
   const [manualName, setManualName] = useState('');
@@ -131,7 +144,7 @@ export function SourcesManager({
     message: string;
   } | null>(null);
 
-  // V1.3: Auto-discover feed details when arriving via `?addUrl=` from iPad Safari / Bookmarklet
+  // V1.3/V1.5: Auto-discover feed details when arriving via `?addUrl=` from iPad Safari / Bookmarklet
   useEffect(() => {
     if (!quickAddUrl) return;
     let cancelled = false;
@@ -142,6 +155,11 @@ export function SourcesManager({
         const resolvedHome =
           discovered.siteUrl || deriveSiteHomeUrl(quickAddUrl) || quickAddUrl;
         setSiteUrl(resolvedHome);
+        if (discovered.sourceType) {
+          setSourceType(discovered.sourceType);
+        } else {
+          setSourceType(inferSourceType(resolvedHome, discovered.feedUrl));
+        }
         if (discovered.siteTitle) {
           setManualName(discovered.siteTitle);
         } else {
@@ -232,6 +250,7 @@ export function SourcesManager({
     const result = await onAddSource({
       siteUrl,
       alertMode,
+      sourceType,
       manualFeedUrl: showManual ? manualFeedUrl : undefined,
       manualName: showManual ? manualName : undefined,
     });
@@ -249,6 +268,8 @@ export function SourcesManager({
     setSiteUrl('');
     setManualFeedUrl('');
     setManualName('');
+    setSourceType('blog');
+    setTypeManuallyChosen(false);
     setShowManual(false);
     setQuickAddStatus(null);
     setShowSyncHint(true);
@@ -266,6 +287,19 @@ export function SourcesManager({
     setBusySourceId(sourceId);
     setFeedback(null);
     const result = await onUpdateAlertMode(sourceId, nextMode);
+    setBusySourceId(null);
+    if (!result.ok) {
+      setFeedback({ type: 'error', message: result.error });
+    }
+  };
+
+  const handleSourceTypeChange = async (
+    sourceId: string,
+    nextType: DispatchSourceType
+  ) => {
+    setBusySourceId(sourceId);
+    setFeedback(null);
+    const result = await onUpdateSourceType(sourceId, nextType);
     setBusySourceId(null);
     if (!result.ok) {
       setFeedback({ type: 'error', message: result.error });
@@ -369,24 +403,49 @@ export function SourcesManager({
         </div>
 
         <p className="mt-1.5 text-sm font-serif text-[#57534E]">
-          Paste any blog homepage or article URL to auto-detect its RSS or Atom
-          feed, or share directly from iPad Safari.
+          Paste any blog homepage, Bluesky profile (
+          <code className="font-mono text-xs">bsky.app/profile/…</code>), or
+          article URL to auto-detect its RSS/Atom feed.
         </p>
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
           <label htmlFor="writer-url-input" className="sr-only">
-            Writer website URL
+            Writer website or Bluesky profile URL
           </label>
           <input
             id="writer-url-input"
             type="text"
             required
             value={siteUrl}
-            onChange={(e) => setSiteUrl(e.target.value)}
-            placeholder="https://example-writer.com"
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              setSiteUrl(nextVal);
+              if (!typeManuallyChosen && nextVal.trim()) {
+                setSourceType(inferSourceType(nextVal, manualFeedUrl));
+              }
+            }}
+            placeholder="https://example-writer.com or bsky.app/profile/handle"
             disabled={isAdding || isProbingQuickAdd}
             className="flex-1 border border-[#DDD5C7] bg-white px-3.5 py-2.5 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
           />
+
+          <label htmlFor="writer-source-type-select" className="sr-only">
+            Source type
+          </label>
+          <select
+            id="writer-source-type-select"
+            value={sourceType}
+            onChange={(e) => {
+              setSourceType(e.target.value as DispatchSourceType);
+              setTypeManuallyChosen(true);
+            }}
+            disabled={isAdding || isProbingQuickAdd}
+            className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+          >
+            <option value="blog">Blog</option>
+            <option value="newsletter">Newsletter</option>
+            <option value="social">Social</option>
+          </select>
 
           <label htmlFor="writer-alert-mode-select" className="sr-only">
             Alert mode
@@ -714,6 +773,33 @@ export function SourcesManager({
                 </div>
               </div>
             </div>
+
+            {/* V1.5 Social VIP Aggregator (Bluesky, Threads & X) */}
+            <div className="border-t border-[#DDD5C7] pt-4">
+              <div className="border border-[#DDD5C7] bg-[#F2ECE1]/60 p-4 space-y-2">
+                <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-[#1C1917]">
+                  <MessageSquare className="w-3.5 h-3.5 text-[#1E40AF]" />
+                  <span>Social VIP Feeds (Bluesky, Threads &amp; X)</span>
+                </span>
+                <p className="leading-relaxed text-[#44403C]">
+                  <strong>Bluesky:</strong> Paste any profile URL (e.g.{' '}
+                  <code className="font-mono text-[10px]">
+                    https://bsky.app/profile/handle.bsky.social
+                  </code>
+                  ) above — its native{' '}
+                  <code className="font-mono text-[10px]">/rss</code> feed and{' '}
+                  <strong>Social</strong> tag are auto-detected.{' '}
+                  <strong>Threads &amp; X:</strong> Click{' '}
+                  <em>Specify feed URL manually</em>, paste your RSS bridge URL
+                  (RSS.app, RSSHub, or Nitter/XCancel), and set Type to{' '}
+                  <strong>Social</strong>. All{' '}
+                  <code className="font-mono text-[10px]">@</code>-replies are
+                  filtered automatically and updates bundle into{' '}
+                  <strong>Social Dispatches</strong> at the bottom of your
+                  morning digest.
+                </p>
+              </div>
+            </div>
           </div>
         )}
       </form>
@@ -741,6 +827,9 @@ export function SourcesManager({
               const isBusy = busySourceId === source.id;
               const method: DispatchCaptureMethod =
                 source.capture_method ?? 'rss';
+              const currentType: DispatchSourceType =
+                source.source_type ??
+                inferSourceType(source.site_url, source.feed_url);
               const meta = CAPTURE_METHOD_META[method] ?? CAPTURE_METHOD_META.rss;
               const secondaryMeta =
                 method === 'email'
@@ -799,6 +888,24 @@ export function SourcesManager({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <select
+                        id={`source-type-${source.id}`}
+                        aria-label={`Source type for ${source.name}`}
+                        disabled={isBusy}
+                        value={currentType}
+                        onChange={(e) =>
+                          handleSourceTypeChange(
+                            source.id,
+                            e.target.value as DispatchSourceType
+                          )
+                        }
+                        className="border border-[#DDD5C7] bg-white px-2 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#44403C] hover:border-[#1C1917] focus:border-[#1E40AF] focus:outline-none cursor-pointer disabled:opacity-50"
+                      >
+                        <option value="blog">Blog</option>
+                        <option value="newsletter">Newsletter</option>
+                        <option value="social">Social</option>
+                      </select>
+
                       <div
                         role="group"
                         aria-label={`Alert mode for ${source.name}`}

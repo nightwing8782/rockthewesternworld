@@ -10,6 +10,8 @@ const MAX_REDIRECTS = 5;
 const MAX_BLOGROLL_LINKS_PER_SOURCE = 50;
 const MAX_LINKS_SUBPAGES = 2;
 
+export type DispatchSourceType = 'blog' | 'newsletter' | 'social';
+
 export interface DispatchOutboundLink {
   url: string;
   domain: string;
@@ -763,32 +765,166 @@ async function fetchFeedXml(feedUrl: string): Promise<string> {
   throw new Error(`Too many redirects while fetching feed (${MAX_REDIRECTS})`);
 }
 
+export function detectSourceTypeFromUrl(
+  siteUrl: string,
+  feedUrl?: string | null
+): DispatchSourceType {
+  const combined = `${siteUrl} ${feedUrl ?? ''}`.toLowerCase();
+
+  if (
+    /(?:^|\/\/|\.)(?:bsky\.app|threads\.net|threads\.com|x\.com|twitter\.com|nitter\.|xcancel\.com|mastodon\.|mas\.to|hachyderm\.io|mstdn\.social|infosec\.exchange|journa\.host|fosstodon\.org)/.test(
+      combined
+    ) ||
+    /rsshub\.app\/(?:twitter|x|threads|bsky|bluesky|mastodon)/i.test(combined) ||
+    /\/profile\/[^/]+\/rss\b/i.test(combined)
+  ) {
+    return 'social';
+  }
+
+  if (
+    combined.includes('email://') ||
+    /(?:substack\.com|patreon\.com|beehiiv\.com|buttondown\.email|puck\.news)/.test(
+      combined
+    )
+  ) {
+    return 'newsletter';
+  }
+
+  return 'blog';
+}
+
+function isSocialReplyPost(
+  rawTitle: string,
+  plainBody: string
+): boolean {
+  const titleTrim = rawTitle.replace(/\s+/g, ' ').trim();
+  const bodyTrim = plainBody.replace(/\s+/g, ' ').trim();
+
+  // Strip optional "Name (@handle):" or "@handle:" bridge prefix before checking for reply
+  const stripAuthorPrefix = (value: string) =>
+    value
+      .replace(/^[^:]{1,60}\(@[a-z0-9._-]+\)\s*:\s*/i, '')
+      .replace(/^@[a-z0-9._-]+\s*:\s*/i, '')
+      .trim();
+
+  const normalizedTitle = stripAuthorPrefix(titleTrim);
+  const normalizedBody = stripAuthorPrefix(bodyTrim);
+
+  // Nitter / XCancel / RSSHub / Threads reply markers
+  if (
+    /^(?:r\s+to\s+@|re:\s*@|replying\s+to\s+@|in\s+reply\s+to\s+@)/i.test(
+      titleTrim
+    ) ||
+    /^(?:r\s+to\s+@|re:\s*@|replying\s+to\s+@|in\s+reply\s+to\s+@)/i.test(
+      bodyTrim
+    )
+  ) {
+    return true;
+  }
+
+  // Direct @-reply at the start of a Bluesky / Threads / X post
+  if (
+    /^@[a-z0-9][a-z0-9._-]{1,}/i.test(normalizedBody) ||
+    (!normalizedBody && /^@[a-z0-9][a-z0-9._-]{1,}/i.test(normalizedTitle))
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function generateCleanSocialTitle(
+  rawTitle: string,
+  plainBody: string,
+  outboundLinks: DispatchOutboundLink[]
+): string {
+  const cleanCandidate = (raw: string) =>
+    raw
+      .replace(/^[^:]{1,60}\(@[a-z0-9._-]+\)\s*:\s*/i, '')
+      .replace(/^@[a-z0-9._-]+\s*:\s*/i, '')
+      .replace(/https?:\/\/\S+/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const titleText =
+    rawTitle && rawTitle !== 'Untitled Post' ? cleanCandidate(rawTitle) : '';
+  const bodyText = cleanCandidate(plainBody);
+  const base = bodyText || titleText;
+
+  if (!base) {
+    const firstLink = outboundLinks[0];
+    if (firstLink?.slug_title) {
+      return `Shared: ${firstLink.slug_title}`.slice(0, 92);
+    }
+    if (firstLink?.domain) {
+      return `Shared link on ${firstLink.domain}`;
+    }
+    return 'Media / photo update';
+  }
+
+  // Prefer the opening sentence or line if it's a crisp editorial lead
+  const firstSentenceMatch = base.match(/^(.{18,92}?[.!?])(?:\s|$)/);
+  if (firstSentenceMatch?.[1]) {
+    return firstSentenceMatch[1].trim();
+  }
+
+  const maxLen = 86;
+  if (base.length <= maxLen) {
+    return base;
+  }
+
+  const truncated = base.slice(0, maxLen);
+  const lastSpace = truncated.lastIndexOf(' ');
+  return `${(lastSpace > 45 ? truncated.slice(0, lastSpace) : truncated).trim()}…`;
+}
+
 export async function fetchAndParseFeed(
   feedUrl: string,
-  sourceSiteUrl: string
+  sourceSiteUrl: string,
+  options?: { sourceType?: DispatchSourceType }
 ): Promise<ParsedFeedResult> {
   const xml = await fetchFeedXml(feedUrl);
   const feed = await rssParser.parseString(xml);
   const posts: ParsedFeedPost[] = [];
+
+  const effectiveSourceType =
+    options?.sourceType ?? detectSourceTypeFromUrl(sourceSiteUrl, feedUrl);
+  const isSocial = effectiveSourceType === 'social';
 
   for (const item of feed.items ?? []) {
     const url = item.link?.trim();
     if (!url) continue;
 
     const guid = (item.guid ?? item.id ?? url).trim();
-    const title = (item.title ?? 'Untitled Post').trim();
+    const rawTitle = (item.title ?? '').replace(/\s+/g, ' ').trim();
     const contentHtml =
       item['content:encoded']?.trim() ||
       item.content?.trim() ||
       item.summary?.trim() ||
       null;
 
+    const plainBody =
+      extractPlainTextSummary(
+        item.contentSnippet ?? item.summary ?? contentHtml,
+        600
+      ) ?? '';
+
+    // V1.5: Filter out @-replies on Bluesky / Threads / X feeds
+    if (isSocial && isSocialReplyPost(rawTitle, plainBody)) {
+      continue;
+    }
+
     const summary =
       extractPlainTextSummary(
-        item.contentSnippet ?? item.summary ?? contentHtml
+        item.contentSnippet ?? item.summary ?? contentHtml,
+        isSocial ? 320 : 280
       ) ?? null;
 
     const outboundLinks = extractOutboundLinks(contentHtml, sourceSiteUrl);
+
+    const title = isSocial
+      ? generateCleanSocialTitle(rawTitle, plainBody, outboundLinks)
+      : rawTitle || 'Untitled Post';
 
     posts.push({
       guid,
@@ -812,6 +948,7 @@ export interface DiscoveredFeedInfo {
   feedUrl: string | null;
   siteTitle: string | null;
   siteUrl: string | null;
+  sourceType?: DispatchSourceType;
 }
 
 function deriveHomeUrl(rawUrl: string): string {
@@ -819,12 +956,42 @@ function deriveHomeUrl(rawUrl: string): string {
     const parsed = new URL(rawUrl);
     const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
     const segments = parsed.pathname.split('/').filter(Boolean);
+
+    // Bluesky: preserve per-handle profile URL (so multiple Bluesky VIPs don't collide on site_url)
+    if (host === 'bsky.app' && segments[0] === 'profile' && segments[1]) {
+      return `https://bsky.app/profile/${segments[1]}`;
+    }
+
+    // Threads / Medium / Substack / Mastodon @handle profiles
     if (
-      (host === 'medium.com' || host === 'substack.com') &&
+      (host === 'threads.net' ||
+        host === 'threads.com' ||
+        host === 'medium.com' ||
+        host === 'substack.com') &&
       segments[0]?.startsWith('@')
     ) {
-      return `${parsed.origin}/${segments[0]}/`;
+      return `${parsed.origin}/${segments[0]}`;
     }
+
+    // X / Twitter / Nitter / XCancel handle profiles
+    if (
+      (host === 'x.com' ||
+        host === 'twitter.com' ||
+        host === 'xcancel.com' ||
+        host.startsWith('nitter.')) &&
+      segments[0] &&
+      !/^(?:home|explore|search|i|intent|notifications|messages|settings)$/i.test(
+        segments[0]
+      )
+    ) {
+      return `${parsed.origin}/${segments[0]}`;
+    }
+
+    // Generic Mastodon / Fediverse profile (`/@handle`)
+    if (segments[0]?.startsWith('@')) {
+      return `${parsed.origin}/${segments[0].replace(/\.rss$/i, '')}`;
+    }
+
     return `${parsed.origin}/`;
   } catch {
     return rawUrl;
@@ -833,7 +1000,8 @@ function deriveHomeUrl(rawUrl: string): string {
 
 /**
  * Server-side RSS/Atom auto-discovery (zero CORS proxy dependency).
- * Inspects `<link rel="alternate">`, `og:site_name`, `<title>`, and common feed paths.
+ * Supports native Bluesky (`/profile/<handle>/rss`), Mastodon (`/@handle.rss`),
+ * `<link rel="alternate">`, `og:site_name`, `<title>`, and common feed paths.
  */
 export async function discoverFeedFromUrl(
   rawUrl: string
@@ -854,7 +1022,81 @@ export async function discoverFeedFromUrl(
     return { feedUrl: null, siteTitle: null, siteUrl: null };
   }
 
+  const host = parsedInput.hostname.toLowerCase().replace(/^www\./, '');
+  const segments = parsedInput.pathname.split('/').filter(Boolean);
   const homeUrl = deriveHomeUrl(parsedInput.toString());
+
+  // Fast-path 1: Native Bluesky profile/post URL -> `https://bsky.app/profile/<handle>/rss`
+  if (host === 'bsky.app' && segments[0] === 'profile' && segments[1]) {
+    const handle = segments[1];
+    const profileUrl = `https://bsky.app/profile/${handle}`;
+    const bskyFeedUrl = `${profileUrl}/rss`;
+    let bskyTitle = `@${handle}`;
+
+    try {
+      const xml = await fetchFeedXml(bskyFeedUrl);
+      const titleMatch = xml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+      if (titleMatch?.[1]) {
+        const cleaned = titleMatch[1]
+          .replace(/<!\[CDATA\[|\]\]>/g, '')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (cleaned) bskyTitle = cleaned;
+      }
+    } catch {
+      // Still return the canonical Bluesky RSS endpoint even if preview timed out
+    }
+
+    return {
+      feedUrl: bskyFeedUrl,
+      siteTitle: bskyTitle,
+      siteUrl: profileUrl,
+      sourceType: 'social',
+    };
+  }
+
+  // Fast-path 2: Mastodon / Fediverse profile (`/@handle`) -> `/@handle.rss`
+  if (
+    segments.length >= 1 &&
+    segments[0].startsWith('@') &&
+    host !== 'medium.com' &&
+    host !== 'substack.com' &&
+    host !== 'threads.net' &&
+    host !== 'threads.com'
+  ) {
+    const cleanHandle = segments[0].replace(/\.rss$/i, '');
+    const profileUrl = `${parsedInput.origin}/${cleanHandle}`;
+    const rssCandidate = `${profileUrl}.rss`;
+    try {
+      const probe = await fetch(rssCandidate, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (probe.ok) {
+        const preview = (await probe.text()).slice(0, 800);
+        if (/<(rss|feed)\b/i.test(preview)) {
+          const titleMatch = preview.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          const feedTitle = titleMatch
+            ? titleMatch[1]
+                .replace(/<!\[CDATA\[|\]\]>/g, '')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : cleanHandle;
+          return {
+            feedUrl: probe.url || rssCandidate,
+            siteTitle: feedTitle || cleanHandle,
+            siteUrl: profileUrl,
+            sourceType: 'social',
+          };
+        }
+      }
+    } catch {
+      // Fall through to standard discovery
+    }
+  }
+
   const feedTypes = new Set([
     'application/rss+xml',
     'application/atom+xml',
@@ -921,6 +1163,7 @@ export async function discoverFeedFromUrl(
           feedUrl: finalUrl,
           siteTitle: feedTitle || null,
           siteUrl: resolvedHome,
+          sourceType: detectSourceTypeFromUrl(resolvedHome, finalUrl),
         };
       }
 
@@ -931,6 +1174,7 @@ export async function discoverFeedFromUrl(
           feedUrl: fromInput.feedUrl,
           siteTitle: bestTitle,
           siteUrl: resolvedHome,
+          sourceType: detectSourceTypeFromUrl(resolvedHome, fromInput.feedUrl),
         };
       }
 
@@ -941,10 +1185,12 @@ export async function discoverFeedFromUrl(
           const fromHome = extractFromHtml(homePage.html, homePage.finalUrl);
           bestTitle = fromHome.siteTitle || bestTitle;
           if (fromHome.feedUrl) {
+            const finalHome = deriveHomeUrl(homePage.finalUrl);
             return {
               feedUrl: fromHome.feedUrl,
               siteTitle: bestTitle,
-              siteUrl: deriveHomeUrl(homePage.finalUrl),
+              siteUrl: finalHome,
+              sourceType: detectSourceTypeFromUrl(finalHome, fromHome.feedUrl),
             };
           }
         }
@@ -988,10 +1234,12 @@ export async function discoverFeedFromUrl(
               .replace(/\s+/g, ' ')
               .trim()
           : null;
+        const foundUrl = probe.url || candidate;
         return {
-          feedUrl: probe.url || candidate,
+          feedUrl: foundUrl,
           siteTitle: bestTitle || feedTitle || null,
           siteUrl: resolvedHome,
+          sourceType: detectSourceTypeFromUrl(resolvedHome, foundUrl),
         };
       }
     } catch {
@@ -999,5 +1247,10 @@ export async function discoverFeedFromUrl(
     }
   }
 
-  return { feedUrl: null, siteTitle: bestTitle, siteUrl: resolvedHome };
+  return {
+    feedUrl: null,
+    siteTitle: bestTitle,
+    siteUrl: resolvedHome,
+    sourceType: detectSourceTypeFromUrl(resolvedHome, parsedInput.toString()),
+  };
 }
