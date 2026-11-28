@@ -1,18 +1,20 @@
 'use client';
 
-import Link from 'next/link';
-import { useEffect } from 'react';
-import { ExternalLink, Feather, Star, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ExternalLink, Feather, Quote, Star, X } from 'lucide-react';
 import type { DispatchReaderPost } from '@/types/dispatch';
+import { readBrowserSelection } from '../utils/studioDraft';
 
 interface ArticleReaderModalProps {
   post: DispatchReaderPost | null;
   isStarred: boolean;
   isPendingStar: boolean;
-  draftId: string | null;
   isSendingDraft: boolean;
   onToggleStar: (postId: string, nextStarred: boolean) => void;
-  onSendToStudioDraft: (post: DispatchReaderPost) => void;
+  onSendToStudioDraft: (
+    post: DispatchReaderPost,
+    selectedQuote?: string | null
+  ) => void;
   onClose: () => void;
 }
 
@@ -31,12 +33,14 @@ export function ArticleReaderModal({
   post,
   isStarred,
   isPendingStar,
-  draftId,
   isSendingDraft,
   onToggleStar,
   onSendToStudioDraft,
   onClose,
 }: ArticleReaderModalProps) {
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  const [selectedPassage, setSelectedPassage] = useState<string | null>(null);
+
   useEffect(() => {
     if (!post) return;
 
@@ -46,17 +50,31 @@ export function ArticleReaderModal({
       }
     };
 
+    const handleSelectionChange = () => {
+      const next = readBrowserSelection(contentRef.current);
+      setSelectedPassage(next);
+    };
+
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', handleKeyDown);
+    document.addEventListener('selectionchange', handleSelectionChange);
 
     return () => {
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('selectionchange', handleSelectionChange);
+      setSelectedPassage(null);
     };
   }, [post, onClose]);
 
   if (!post) return null;
+
+  const handleSendClick = () => {
+    const liveSelection =
+      readBrowserSelection(contentRef.current) || selectedPassage;
+    onSendToStudioDraft(post, liveSelection);
+  };
 
   return (
     <div
@@ -103,26 +121,36 @@ export function ArticleReaderModal({
               <span>{isStarred ? 'Starred' : 'Star'}</span>
             </button>
 
-            {draftId ? (
-              <Link
-                href={`/journal/?draft=${encodeURIComponent(draftId)}`}
-                className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-[#1E40AF] px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1D4ED8] transition-colors"
-              >
+            <button
+              id="reader-modal-studio-draft-btn"
+              type="button"
+              disabled={isSendingDraft}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={handleSendClick}
+              title={
+                selectedPassage
+                  ? 'Send highlighted passage as a blockquote into Editorial Studio (auto-stars post)'
+                  : 'Highlight any passage to quote it, or click to send post summary to Editorial Studio (auto-stars post)'
+              }
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                selectedPassage
+                  ? 'border-[#1E40AF] bg-[#1E40AF] text-[#FAF8F5] hover:bg-[#1D4ED8]'
+                  : 'border-[#1E40AF] bg-white text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5]'
+              }`}
+            >
+              {selectedPassage ? (
+                <Quote className="w-3.5 h-3.5" />
+              ) : (
                 <Feather className="w-3.5 h-3.5" />
-                <span>Open in Studio →</span>
-              </Link>
-            ) : (
-              <button
-                id="reader-modal-studio-draft-btn"
-                type="button"
-                disabled={isSendingDraft}
-                onClick={() => onSendToStudioDraft(post)}
-                className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
-              >
-                <Feather className="w-3.5 h-3.5" />
-                <span>{isSendingDraft ? 'Seeding…' : 'Send to Studio Draft'}</span>
-              </button>
-            )}
+              )}
+              <span>
+                {isSendingDraft
+                  ? 'Opening Studio…'
+                  : selectedPassage
+                    ? 'Quote to Studio Draft'
+                    : 'Send to Studio Draft'}
+              </span>
+            </button>
 
             <a
               id="reader-modal-original-link"
@@ -149,7 +177,7 @@ export function ArticleReaderModal({
         </div>
 
         {/* Reading sheet body */}
-        <div className="px-6 py-8 sm:px-10 sm:py-10">
+        <div ref={contentRef} className="px-6 py-8 sm:px-10 sm:py-10">
           <header className="border-b-2 border-double border-[#DDD5C7] pb-6">
             <h2
               id="article-reader-title"
@@ -217,7 +245,10 @@ export function ArticleReaderModal({
           )}
 
           <footer className="mt-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#DDD5C7] pt-5 text-xs font-serif text-[#66615C]">
-            <span>Published on {post.sourceName}</span>
+            <span>
+              Tip: highlight any passage above and click{' '}
+              <strong className="text-[#1E40AF]">Quote to Studio Draft</strong>.
+            </span>
             <a
               href={post.url}
               target="_blank"

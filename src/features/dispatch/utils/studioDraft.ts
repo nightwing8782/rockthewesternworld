@@ -32,9 +32,58 @@ function buildDraftSlug(title: string, id: string): string {
   return base ? `${base}-${suffix}` : `dispatch-${suffix}`;
 }
 
+/**
+ * Normalizes a highlighted passage from `window.getSelection()` into clean
+ * paragraphs while stripping stray leading/trailing whitespace.
+ */
+export function normalizeSelectedPassage(
+  rawSelection: string | null | undefined
+): string | null {
+  if (!rawSelection) return null;
+  const paragraphs = rawSelection
+    .replace(/\r\n/g, '\n')
+    .split(/\n{2,}/)
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  if (paragraphs.length === 0) return null;
+  return paragraphs.join('\n\n').slice(0, 4000);
+}
+
+/**
+ * Safely reads the active browser text selection (`window.getSelection()`),
+ * optionally scoped to a specific DOM container so unrelated UI chrome isn't captured.
+ */
+export function readBrowserSelection(
+  container?: HTMLElement | null
+): string | null {
+  if (typeof window === 'undefined' || !window.getSelection) return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) {
+    return null;
+  }
+
+  if (container) {
+    const anchorIn =
+      selection.anchorNode !== null && container.contains(selection.anchorNode);
+    const focusIn =
+      selection.focusNode !== null && container.contains(selection.focusNode);
+    if (!anchorIn && !focusIn) {
+      return null;
+    }
+  }
+
+  return normalizeSelectedPassage(selection.toString());
+}
+
+export interface CreateStudioDraftOptions {
+  selectedQuote?: string | null;
+}
+
 export interface CreateStudioDraftResult {
   ok: true;
   draftId: string;
+  usedSelection: boolean;
 }
 
 export interface CreateStudioDraftError {
@@ -43,43 +92,55 @@ export interface CreateStudioDraftError {
 }
 
 /**
- * Pre-populates a new Editorial CMS draft in `public.entries` from a
- * Personal Dispatch post's title, author, source URL, and summary, and primes
- * local Studio Portal state so opening `/journal/?draft=<id>` lands directly
- * on the new draft in TipTap.
+ * V1.2 Commentary Bridge:
+ * Pre-populates a link-blogging Editorial CMS draft in `public.entries` from a
+ * Personal Dispatch post. Uses any highlighted passage (`window.getSelection()`)
+ * as a formatted blockquote, falling back to `post.summary`, with clean
+ * attribution back to the original post and author.
  */
 export async function createStudioDraftFromDispatchPost(
   post: DispatchReaderPost,
-  userId: string
+  userId: string,
+  options?: CreateStudioDraftOptions
 ): Promise<CreateStudioDraftResult | CreateStudioDraftError> {
   const id = generateUUID();
   const nowIso = new Date().toISOString();
   const draftTitle = post.title.trim() || 'Untitled Dispatch Response';
   const slug = buildDraftSlug(draftTitle, id);
 
+  const normalizedQuote = normalizeSelectedPassage(options?.selectedQuote);
+  const usedSelection = Boolean(normalizedQuote);
+  const quotedText = normalizedQuote || post.summary?.trim() || null;
+
   const safeTitle = escapeHtml(draftTitle);
   const safeSource = escapeHtml(post.sourceName);
   const safeAuthor = post.author ? escapeHtml(post.author) : null;
   const safeUrl = escapeHtml(post.url);
-  const safeSummary = post.summary ? escapeHtml(post.summary) : null;
+  const safeSourceUrl = escapeHtml(post.sourceSiteUrl);
 
-  const attributionLine = [
-    safeAuthor ? `By ${safeAuthor}` : null,
-    safeSource,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const attributionParts = [
+    safeAuthor ? safeAuthor : null,
+    `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>`,
+    `<em>${safeSource}</em>`,
+  ].filter(Boolean);
 
-  const summaryBlock = safeSummary
-    ? `<blockquote><p>${safeSummary}</p><p><small>— ${attributionLine} (<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>)</small></p></blockquote>`
-    : `<blockquote><p>Responding to <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a> — ${attributionLine}</p></blockquote>`;
+  const quoteParagraphsHtml = quotedText
+    ? quotedText
+        .split(/\n{2,}/)
+        .map((para) => `<p>${escapeHtml(para)}</p>`)
+        .join('')
+    : `<p>Commentary on <a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>.</p>`;
 
-  const bodyHtml = `${summaryBlock}<p></p>`;
+  const leadAttributionHtml = `<p><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><strong>${safeTitle}</strong></a>${safeAuthor ? ` by ${safeAuthor}` : ''} (<a href="${safeSourceUrl}" target="_blank" rel="noopener noreferrer">${safeSource}</a>):</p>`;
+
+  const blockquoteHtml = `<blockquote>${quoteParagraphsHtml}<p><small>— ${attributionParts.join(', ')}</small></p></blockquote>`;
+
+  const bodyHtml = `${leadAttributionHtml}${blockquoteHtml}<p></p>`;
 
   const metadata: EntryMetadata = {
     desk: 'commonwealth',
     category: 'Dan Reads the News',
-    excerpt: post.summary ?? undefined,
+    excerpt: quotedText ? quotedText.slice(0, 280) : undefined,
     isPrivate: false,
     credit_title: draftTitle,
     credit_creator: post.author ?? undefined,
@@ -88,7 +149,9 @@ export async function createStudioDraftFromDispatchPost(
     idea_lineage: {
       stage: 'draft',
       parent_title: draftTitle,
-      evolution_note: `Seeded from Personal Dispatch (${post.sourceName})`,
+      evolution_note: usedSelection
+        ? `Seeded from highlighted passage in Personal Dispatch (${post.sourceName})`
+        : `Seeded from Personal Dispatch (${post.sourceName})`,
     },
     seedOrigin: {
       source: 'dispatch_reader',
@@ -96,6 +159,7 @@ export async function createStudioDraftFromDispatchPost(
       sourceName: post.sourceName,
       author: post.author,
       url: post.url,
+      usedSelection,
     },
   };
 
@@ -134,7 +198,7 @@ export async function createStudioDraftFromDispatchPost(
       return { ok: false, error: error.message };
     }
 
-    // Prime Studio Portal local cache & mode so navigating to /journal opens this draft
+    // Prime Studio Portal local cache & mode so redirecting to /journal/?draft=<id> opens this draft immediately
     try {
       const savedLocal = localStorage.getItem('rww_local_entries');
       const parsed: Entry[] = savedLocal ? JSON.parse(savedLocal) : [];
@@ -146,7 +210,7 @@ export async function createStudioDraftFromDispatchPost(
       // Non-fatal if storage is unavailable
     }
 
-    return { ok: true, draftId: entryRow.id };
+    return { ok: true, draftId: entryRow.id, usedSelection };
   } catch (err) {
     return {
       ok: false,

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
@@ -17,6 +18,7 @@ import type {
   DispatchSource,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
+import { readBrowserSelection } from '../utils/studioDraft';
 import { ArticleReaderModal } from './ArticleReaderModal';
 import { DiscoveryRadar } from './DiscoveryRadar';
 import { SourcesManager } from './SourcesManager';
@@ -71,8 +73,11 @@ interface DispatchShellProps {
     candidateId: string
   ) => Promise<DispatchActionResult<{ id: string }>>;
   onSendToStudioDraft: (
-    post: DispatchReaderPost
-  ) => Promise<DispatchActionResult<{ draftId: string }>>;
+    post: DispatchReaderPost,
+    options?: { selectedQuote?: string | null }
+  ) => Promise<
+    DispatchActionResult<{ draftId: string; usedSelection: boolean }>
+  >;
 }
 
 const TABS: Array<{ key: TabKey; label: string }> = [
@@ -111,14 +116,12 @@ export function DispatchShell({
   onDismissCandidate,
   onSendToStudioDraft,
 }: DispatchShellProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<TabKey>('feed');
   const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<Set<string>>(new Set());
   const [sendingDraftIds, setSendingDraftIds] = useState<Set<string>>(new Set());
-  const [createdDraftsByPostId, setCreatedDraftsByPostId] = useState<
-    Record<string, string>
-  >({});
   const [statusNotice, setStatusNotice] = useState<{
     type: 'info' | 'error';
     message: string;
@@ -182,11 +185,19 @@ export function DispatchShell({
     }
   };
 
-  const handleSendToStudioDraft = async (post: DispatchReaderPost) => {
+  const handleSendToStudioDraft = async (
+    post: DispatchReaderPost,
+    explicitSelection?: string | null
+  ) => {
+    const selectedQuote =
+      explicitSelection !== undefined
+        ? explicitSelection
+        : readBrowserSelection();
+
     setSendingDraftIds((prev) => new Set(prev).add(post.id));
     setStatusNotice(null);
 
-    const result = await onSendToStudioDraft(post);
+    const result = await onSendToStudioDraft(post, { selectedQuote });
 
     setSendingDraftIds((prev) => {
       const next = new Set(prev);
@@ -202,14 +213,8 @@ export function DispatchShell({
       return;
     }
 
-    setCreatedDraftsByPostId((prev) => ({
-      ...prev,
-      [post.id]: result.data.draftId,
-    }));
-    setStatusNotice({
-      type: 'info',
-      message: `Draft seeded in Editorial Studio for “${post.title}”.`,
-    });
+    setActivePostId(null);
+    router.push(`/journal/?draft=${encodeURIComponent(result.data.draftId)}`);
   };
 
   return (
@@ -418,7 +423,6 @@ export function DispatchShell({
                       {visiblePosts.map((post) => {
                         const isStarring = pendingStarIds.has(post.id);
                         const isSendingDraft = sendingDraftIds.has(post.id);
-                        const draftId = createdDraftsByPostId[post.id] ?? null;
 
                         return (
                           <li key={post.id} className="py-7 first:pt-2">
@@ -519,30 +523,22 @@ export function DispatchShell({
                                   Read in viewer →
                                 </button>
 
-                                {draftId ? (
-                                  <Link
-                                    href={`/journal/?draft=${encodeURIComponent(draftId)}`}
-                                    className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-[#1E40AF] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1D4ED8] transition-colors"
-                                  >
-                                    <Feather className="w-3 h-3" />
-                                    <span>Open Draft in Studio →</span>
-                                  </Link>
-                                ) : (
-                                  <button
-                                    id={`studio-draft-post-${post.id}`}
-                                    type="button"
-                                    disabled={isSendingDraft}
-                                    onClick={() => handleSendToStudioDraft(post)}
-                                    className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
-                                  >
-                                    <Feather className="w-3 h-3" />
-                                    <span>
-                                      {isSendingDraft
-                                        ? 'Seeding Draft…'
-                                        : 'Send to Studio Draft'}
-                                    </span>
-                                  </button>
-                                )}
+                                <button
+                                  id={`studio-draft-post-${post.id}`}
+                                  type="button"
+                                  disabled={isSendingDraft}
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => handleSendToStudioDraft(post)}
+                                  title="Creates a Studio draft (quoting any highlighted text or post summary), stars this post, and opens the editor"
+                                  className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  <Feather className="w-3 h-3" />
+                                  <span>
+                                    {isSendingDraft
+                                      ? 'Opening Studio…'
+                                      : 'Send to Studio Draft'}
+                                  </span>
+                                </button>
                               </div>
                             </article>
                           </li>
@@ -584,9 +580,6 @@ export function DispatchShell({
         isStarred={activePost?.isStarred ?? false}
         isPendingStar={
           activePost ? pendingStarIds.has(activePost.id) : false
-        }
-        draftId={
-          activePost ? (createdDraftsByPostId[activePost.id] ?? null) : null
         }
         isSendingDraft={
           activePost ? sendingDraftIds.has(activePost.id) : false

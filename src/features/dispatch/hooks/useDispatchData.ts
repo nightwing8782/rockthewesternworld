@@ -513,19 +513,44 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
 
   const sendToStudioDraft = useCallback(
     async (
-      post: DispatchReaderPost
-    ): Promise<DispatchActionResult<{ draftId: string }>> => {
+      post: DispatchReaderPost,
+      options?: { selectedQuote?: string | null }
+    ): Promise<
+      DispatchActionResult<{ draftId: string; usedSelection: boolean }>
+    > => {
       if (!userId) {
         return {
           ok: false,
           error: 'Sign in with your Studio credentials to create a draft.',
         };
       }
-      const res = await createStudioDraftFromDispatchPost(post, userId);
+      const res = await createStudioDraftFromDispatchPost(post, userId, {
+        selectedQuote: options?.selectedQuote,
+      });
       if (!res.ok) {
         return { ok: false, error: res.error };
       }
-      return { ok: true, data: { draftId: res.draftId } };
+
+      // V1.2: Automatically star the post in dispatch_posts when sent to Studio
+      if (!post.isStarred) {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === post.id ? { ...p, isStarred: true } : p))
+        );
+        try {
+          const supabase = createClient();
+          await supabase
+            .from('dispatch_posts')
+            .update({ is_starred: true })
+            .eq('id', post.id);
+        } catch {
+          // Non-fatal if auto-star fails; draft was already created cleanly
+        }
+      }
+
+      return {
+        ok: true,
+        data: { draftId: res.draftId, usedSelection: res.usedSelection },
+      };
     },
     [userId]
   );
