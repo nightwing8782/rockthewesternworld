@@ -33,6 +33,7 @@ export interface DispatchSource {
   alert_mode: DispatchAlertMode;
   is_active: boolean;
   last_fetched_at: string | null;
+  blogroll_scanned_at: string | null;
   created_at: string;
 }
 
@@ -44,6 +45,7 @@ export interface DispatchSourceInsert {
   alert_mode?: DispatchAlertMode;
   is_active?: boolean;
   last_fetched_at?: string | null;
+  blogroll_scanned_at?: string | null;
   created_at?: string;
 }
 
@@ -55,6 +57,7 @@ export interface DispatchSourceUpdate {
   alert_mode?: DispatchAlertMode;
   is_active?: boolean;
   last_fetched_at?: string | null;
+  blogroll_scanned_at?: string | null;
   created_at?: string;
 }
 

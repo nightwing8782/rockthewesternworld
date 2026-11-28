@@ -1,15 +1,45 @@
 import * as cheerio from 'cheerio';
 import Parser from 'rss-parser';
-import type { DispatchOutboundLink } from '@/types/dispatch';
 
 const USER_AGENT =
   'RockTheWesternWorldDispatch/1.0 (+https://rockthewesternworld.com)';
 
 const FETCH_TIMEOUT_MS = 15_000;
+const BLOGROLL_TIMEOUT_MS = 10_000;
+const MAX_REDIRECTS = 5;
+const MAX_BLOGROLL_LINKS_PER_SOURCE = 50;
+const MAX_LINKS_SUBPAGES = 2;
+
+export interface DispatchOutboundLink {
+  url: string;
+  domain: string;
+  anchor_text?: string | null;
+}
+
+export interface ParsedFeedPost {
+  guid: string;
+  title: string;
+  url: string;
+  author: string | null;
+  published_at: string;
+  summary: string | null;
+  content_html: string | null;
+  outbound_links: DispatchOutboundLink[];
+}
+
+export interface ParsedFeedResult {
+  feedTitle: string | null;
+  posts: ParsedFeedPost[];
+}
+
+export interface BlogrollCrawlResult {
+  pagesScanned: string[];
+  links: DispatchOutboundLink[];
+}
 
 /**
- * High-noise utility, social, shopping, and image-hosting domains excluded
- * from Discovery Radar outbound-link extraction.
+ * Domains blocked along with all of their subdomains (social networks,
+ * shopping sites, CDNs, analytics, and CMS/platform chrome).
  */
 const IGNORED_DISCOVERY_DOMAINS = new Set([
   'twitter.com',
@@ -39,7 +69,10 @@ const IGNORED_DISCOVERY_DOMAINS = new Set([
   'bp.blogspot.com',
   'feedburner.com',
   'feeds.feedburner.com',
+  'feeds2.feedburner.com',
   'wp.com',
+  'wordpress.org',
+  'automattic.com',
   'gravatar.com',
   'imgur.com',
   'flickr.com',
@@ -58,7 +91,68 @@ const IGNORED_DISCOVERY_DOMAINS = new Set([
   'ko-fi.com',
   'gumroad.com',
   'github.com',
+  'creativecommons.org',
+  'w3.org',
+  'schema.org',
+  'gmpg.org',
+  'disqus.com',
+  'tinyletter.com',
+  'mailchimp.com',
+  'list-manage.com',
+  'squarespace.com',
+  'wix.com',
+  'cloudflare.com',
+  'statcounter.com',
+  'addthis.com',
+  'sharethis.com',
+  'feedly.com',
+  'fonts.googleapis.com',
 ]);
+
+/**
+ * Publishing-platform apex domains blocked ONLY at the root domain so that
+ * individual writer blogs hosted on subdomains (e.g. `writer.wordpress.com`,
+ * `writer.substack.com`, `writer.tumblr.com`, `writer.blogspot.com`) remain eligible.
+ */
+const IGNORED_APEX_ONLY_DOMAINS = new Set([
+  'wordpress.com',
+  'substack.com',
+  'blogspot.com',
+  'tumblr.com',
+  'medium.com',
+  'ghost.io',
+  'ghost.org',
+  'micro.blog',
+  'typepad.com',
+]);
+
+const NON_ARTICLE_EXTENSION_RE =
+  /\.(?:jpg|jpeg|png|gif|webp|svg|ico|pdf|mp3|mp4|mov|wav|zip|gz|tar|css|js|json|xml|rss|atom)$/i;
+
+const BLOGROLL_CONTAINER_SELECTORS = [
+  '.BlogList',
+  '[class*="BlogList"]',
+  '.blogroll',
+  '#blogroll',
+  '[class*="blogroll"]',
+  '[id*="blogroll"]',
+  '.widget_links',
+  '.widget_blogroll',
+  '.LinkList',
+  '[class*="LinkList"]',
+  'aside',
+  '#sidebar',
+  '.sidebar',
+  '#sidebar-wrapper',
+  '[id*="sidebar"]',
+  '[class*="sidebar"]',
+];
+
+const LINKS_PAGE_SLUG_RE =
+  /\/(?:links|blogroll|reading|reading-list|recommendations|blogs|feeds|friends|sites|favorites|favourites)\/?$/i;
+
+const LINKS_PAGE_ANCHOR_RE =
+  /^(?:links|blogroll|blogs(?:\s+worth\s+reading)?|reading(?:\s+list)?|recommended|recommendations|friends|other\s+sites|feeds)$/i;
 
 type CustomFeedItem = {
   'content:encoded'?: string;
@@ -80,22 +174,6 @@ const rssParser = new Parser<Record<string, unknown>, CustomFeedItem>({
   },
 });
 
-export interface ParsedFeedPost {
-  guid: string;
-  title: string;
-  url: string;
-  author: string | null;
-  published_at: string;
-  summary: string | null;
-  content_html: string | null;
-  outbound_links: DispatchOutboundLink[];
-}
-
-export interface ParsedFeedResult {
-  feedTitle: string | null;
-  posts: ParsedFeedPost[];
-}
-
 export function normalizeDomain(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl);
@@ -108,18 +186,44 @@ export function normalizeDomain(rawUrl: string): string | null {
   }
 }
 
-export function isIgnoredDiscoveryDomain(domain: string): boolean {
-  const clean = domain.toLowerCase().replace(/^www\./, '');
-  if (IGNORED_DISCOVERY_DOMAINS.has(clean)) {
+/**
+ * Checks whether two domains belong to the same site, including Blogger
+ * country-TLD mirrors (e.g. `graphicontent.blogspot.ca` vs `graphicontent.blogspot.com`).
+ */
+export function isSameSiteDomain(
+  candidateDomain: string,
+  sourceDomain: string | null
+): boolean {
+  if (!sourceDomain) return false;
+  const cand = candidateDomain.toLowerCase().replace(/^www\./, '');
+  const src = sourceDomain.toLowerCase().replace(/^www\./, '');
+
+  if (cand === src || cand.endsWith(`.${src}`) || src.endsWith(`.${cand}`)) {
     return true;
   }
 
+  const candBlogspot = cand.match(/^([a-z0-9-]+)\.blogspot\.[a-z.]+$/);
+  const srcBlogspot = src.match(/^([a-z0-9-]+)\.blogspot\.[a-z.]+$/);
+  if (candBlogspot && srcBlogspot && candBlogspot[1] === srcBlogspot[1]) {
+    return true;
+  }
+
+  return false;
+}
+
+export function isIgnoredDiscoveryDomain(domain: string): boolean {
+  const clean = domain.toLowerCase().replace(/^www\./, '');
+  if (IGNORED_APEX_ONLY_DOMAINS.has(clean)) {
+    return true;
+  }
+  if (IGNORED_DISCOVERY_DOMAINS.has(clean)) {
+    return true;
+  }
   for (const ignored of IGNORED_DISCOVERY_DOMAINS) {
     if (clean.endsWith(`.${ignored}`)) {
       return true;
     }
   }
-
   return false;
 }
 
@@ -134,14 +238,70 @@ export function extractPlainTextSummary(
 
   const text = $.text().replace(/\s+/g, ' ').trim();
   if (!text) return null;
-
-  if (text.length <= maxLength) {
-    return text;
-  }
+  if (text.length <= maxLength) return text;
 
   const truncated = text.slice(0, maxLength);
   const lastSpace = truncated.lastIndexOf(' ');
   return `${(lastSpace > 120 ? truncated.slice(0, lastSpace) : truncated).trim()}…`;
+}
+
+function normalizeCandidateHref(
+  rawHref: string | undefined,
+  baseUrl: string,
+  sourceDomain: string | null
+): { url: string; domain: string } | null {
+  if (!rawHref) return null;
+  const trimmed = rawHref.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('#') ||
+    trimmed.startsWith('mailto:') ||
+    trimmed.startsWith('tel:') ||
+    trimmed.startsWith('javascript:')
+  ) {
+    return null;
+  }
+
+  let resolvedUrl: URL;
+  try {
+    resolvedUrl = new URL(trimmed, baseUrl);
+  } catch {
+    return null;
+  }
+
+  if (resolvedUrl.protocol !== 'http:' && resolvedUrl.protocol !== 'https:') {
+    return null;
+  }
+
+  if (NON_ARTICLE_EXTENSION_RE.test(resolvedUrl.pathname)) {
+    return null;
+  }
+
+  const domain = resolvedUrl.hostname.toLowerCase().replace(/^www\./, '');
+  if (!domain || !domain.includes('.')) return null;
+
+  if (isSameSiteDomain(domain, sourceDomain)) {
+    return null;
+  }
+
+  if (isIgnoredDiscoveryDomain(domain)) {
+    return null;
+  }
+
+  resolvedUrl.hash = '';
+  for (const param of [
+    'utm_source',
+    'utm_medium',
+    'utm_campaign',
+    'utm_term',
+    'utm_content',
+    'fbclid',
+    'gclid',
+  ]) {
+    resolvedUrl.searchParams.delete(param);
+  }
+
+  return { url: resolvedUrl.toString(), domain };
 }
 
 export function extractOutboundLinks(
@@ -156,69 +316,260 @@ export function extractOutboundLinks(
   const links: DispatchOutboundLink[] = [];
 
   $('a[href]').each((_, el) => {
-    const rawHref = $(el).attr('href')?.trim();
-    if (!rawHref) return;
-    if (
-      rawHref.startsWith('#') ||
-      rawHref.startsWith('mailto:') ||
-      rawHref.startsWith('tel:') ||
-      rawHref.startsWith('javascript:')
-    ) {
-      return;
-    }
-
-    let resolvedUrl: URL;
-    try {
-      resolvedUrl = new URL(rawHref, sourceSiteUrl);
-    } catch {
-      return;
-    }
-
-    if (resolvedUrl.protocol !== 'http:' && resolvedUrl.protocol !== 'https:') {
-      return;
-    }
-
-    const domain = resolvedUrl.hostname.toLowerCase().replace(/^www\./, '');
-
-    if (
-      sourceDomain &&
-      (domain === sourceDomain || domain.endsWith(`.${sourceDomain}`))
-    ) {
-      return;
-    }
-
-    if (isIgnoredDiscoveryDomain(domain)) {
-      return;
-    }
-
-    resolvedUrl.hash = '';
-    for (const param of [
-      'utm_source',
-      'utm_medium',
-      'utm_campaign',
-      'utm_term',
-      'utm_content',
-      'fbclid',
-      'gclid',
-    ]) {
-      resolvedUrl.searchParams.delete(param);
-    }
-
-    const normalizedUrl = resolvedUrl.toString();
-    if (seenUrls.has(normalizedUrl)) {
-      return;
-    }
-    seenUrls.add(normalizedUrl);
+    const normalized = normalizeCandidateHref(
+      $(el).attr('href'),
+      sourceSiteUrl,
+      sourceDomain
+    );
+    if (!normalized) return;
+    if (seenUrls.has(normalized.url)) return;
+    seenUrls.add(normalized.url);
 
     const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
     links.push({
-      url: normalizedUrl,
-      domain,
+      url: normalized.url,
+      domain: normalized.domain,
       anchor_text: anchorText ? anchorText.slice(0, 160) : null,
     });
   });
 
   return links;
+}
+
+/**
+ * Extracts curated blogroll / sidebar / XFN links from a VIP site's homepage HTML.
+ */
+export function extractBlogrollLinksFromHtml(
+  html: string,
+  pageUrl: string,
+  sourceSiteUrl: string,
+  mode: 'homepage' | 'links_page'
+): DispatchOutboundLink[] {
+  const sourceDomain = normalizeDomain(sourceSiteUrl);
+  const $ = cheerio.load(html);
+
+  // Remove script/style/comment boilerplate
+  $('script, style, noscript, iframe, #comments, .comments').remove();
+
+  const byDomain = new Map<string, DispatchOutboundLink>();
+
+  const collectFromAnchor = ($el: ReturnType<typeof $>) => {
+    const normalized = normalizeCandidateHref(
+      $el.attr('href'),
+      pageUrl,
+      sourceDomain
+    );
+    if (!normalized) return;
+
+    const rawText =
+      $el.text().replace(/\s+/g, ' ').trim() ||
+      $el.attr('title')?.replace(/\s+/g, ' ').trim() ||
+      $el.find('img[alt]').first().attr('alt')?.replace(/\s+/g, ' ').trim() ||
+      '';
+
+    // Skip generic boilerplate anchor text
+    if (
+      /^(?:privacy|terms|cookie|login|sign in|subscribe|powered by|theme|wordpress|blogger|rss|atom|feed)$/i.test(
+        rawText
+      )
+    ) {
+      return;
+    }
+
+    const cleanTitle = rawText ? rawText.slice(0, 160) : null;
+    const existing = byDomain.get(normalized.domain);
+
+    if (!existing) {
+      byDomain.set(normalized.domain, {
+        url: normalized.url,
+        domain: normalized.domain,
+        anchor_text: cleanTitle,
+      });
+    } else if (!existing.anchor_text && cleanTitle) {
+      existing.anchor_text = cleanTitle;
+    }
+  };
+
+  if (mode === 'homepage') {
+    // 1. Dedicated blogrolls, LinkLists, sidebars, and asides
+    const selector = BLOGROLL_CONTAINER_SELECTORS.join(', ');
+    $(selector).each((_, container) => {
+      // Avoid crawling the primary post stream if an outer wrapper matched
+      const $container = $(container);
+      if ($container.hasClass('Blog') || $container.attr('id') === 'Blog1') {
+        return;
+      }
+      $container.find('a[href]').each((__, anchor) => {
+        const $anchor = $(anchor);
+        // Skip anchors inside main article/post body elements nested inside wrappers
+        if (
+          $anchor.closest('article, .post-body, .entry-content, footer')
+            .length > 0
+        ) {
+          return;
+        }
+        collectFromAnchor($anchor);
+      });
+    });
+
+    // 2. XFN blogroll links anywhere on the homepage (rel="friend" / "colleague" / "met")
+    $('a[href][rel]').each((_, anchor) => {
+      const $anchor = $(anchor);
+      const rel = ($anchor.attr('rel') ?? '').toLowerCase();
+      if (/\b(?:friend|colleague|met|acquaintance|co-worker|neighbor)\b/.test(rel)) {
+        collectFromAnchor($anchor);
+      }
+    });
+  } else {
+    // Dedicated `/links` or `/blogroll` subpage: scan main content area (excluding footer/nav)
+    const $main = $('main, article, .entry-content, .post-body, .post-content')
+      .first();
+    const $scope = $main.length > 0 ? $main : $('body');
+    $scope.find('a[href]').each((_, anchor) => {
+      const $anchor = $(anchor);
+      if ($anchor.closest('footer, nav').length > 0) return;
+      collectFromAnchor($anchor);
+    });
+  }
+
+  return Array.from(byDomain.values()).slice(0, MAX_BLOGROLL_LINKS_PER_SOURCE);
+}
+
+/**
+ * Discovers up to `MAX_LINKS_SUBPAGES` internal `/links` or `/blogroll` pages
+ * referenced from a VIP writer's homepage.
+ */
+function findInternalLinksPages(
+  homepageHtml: string,
+  homepageUrl: string,
+  sourceDomain: string | null
+): string[] {
+  if (!sourceDomain) return [];
+  const $ = cheerio.load(homepageHtml);
+  const discovered = new Set<string>();
+
+  $('a[href]').each((_, el) => {
+    if (discovered.size >= MAX_LINKS_SUBPAGES) return;
+    const rawHref = $(el).attr('href')?.trim();
+    if (!rawHref || rawHref.startsWith('#')) return;
+
+    let resolved: URL;
+    try {
+      resolved = new URL(rawHref, homepageUrl);
+    } catch {
+      return;
+    }
+
+    if (resolved.protocol !== 'http:' && resolved.protocol !== 'https:') return;
+    const domain = resolved.hostname.toLowerCase().replace(/^www\./, '');
+    if (!isSameSiteDomain(domain, sourceDomain)) return;
+
+    // Ignore homepage itself, query strings, or dated blog archives
+    if (resolved.pathname === '/' || resolved.search) return;
+    if (/^\/\d{4}\//.test(resolved.pathname)) return;
+
+    const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
+    if (
+      LINKS_PAGE_SLUG_RE.test(resolved.pathname) ||
+      LINKS_PAGE_ANCHOR_RE.test(anchorText)
+    ) {
+      resolved.hash = '';
+      discovered.add(resolved.toString());
+    }
+  });
+
+  return Array.from(discovered);
+}
+
+async function fetchPageHtml(pageUrl: string): Promise<{
+  finalUrl: string;
+  html: string;
+} | null> {
+  try {
+    const response = await fetch(pageUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(BLOGROLL_TIMEOUT_MS),
+    });
+
+    if (!response.ok) return null;
+    const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType && !contentType.includes('html')) return null;
+
+    const html = await response.text();
+    return { finalUrl: response.url || pageUrl, html };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Crawls a VIP writer's homepage sidebar/blogroll and up to two dedicated
+ * internal links/blogroll pages to discover recommended indie blogs.
+ */
+export async function crawlSourceBlogroll(
+  sourceSiteUrl: string
+): Promise<BlogrollCrawlResult> {
+  const sourceDomain = normalizeDomain(sourceSiteUrl);
+  const homepage = await fetchPageHtml(sourceSiteUrl);
+  if (!homepage) {
+    return { pagesScanned: [], links: [] };
+  }
+
+  const pagesScanned = [homepage.finalUrl];
+  const mergedByDomain = new Map<string, DispatchOutboundLink>();
+
+  const addLinks = (list: DispatchOutboundLink[]) => {
+    for (const item of list) {
+      if (mergedByDomain.size >= MAX_BLOGROLL_LINKS_PER_SOURCE) break;
+      const existing = mergedByDomain.get(item.domain);
+      if (!existing) {
+        mergedByDomain.set(item.domain, item);
+      } else if (!existing.anchor_text && item.anchor_text) {
+        existing.anchor_text = item.anchor_text;
+      }
+    }
+  };
+
+  addLinks(
+    extractBlogrollLinksFromHtml(
+      homepage.html,
+      homepage.finalUrl,
+      sourceSiteUrl,
+      'homepage'
+    )
+  );
+
+  // Follow up to 2 dedicated internal /links or /blogroll pages if present
+  const subpages = findInternalLinksPages(
+    homepage.html,
+    homepage.finalUrl,
+    sourceDomain
+  );
+
+  for (const subpageUrl of subpages) {
+    if (mergedByDomain.size >= MAX_BLOGROLL_LINKS_PER_SOURCE) break;
+    const subpage = await fetchPageHtml(subpageUrl);
+    if (!subpage) continue;
+    pagesScanned.push(subpage.finalUrl);
+    addLinks(
+      extractBlogrollLinksFromHtml(
+        subpage.html,
+        subpage.finalUrl,
+        sourceSiteUrl,
+        'links_page'
+      )
+    );
+  }
+
+  return {
+    pagesScanned,
+    links: Array.from(mergedByDomain.values()),
+  };
 }
 
 function normalizeAuthor(item: Parser.Item & CustomFeedItem): string | null {
@@ -245,8 +596,6 @@ function normalizePublishedAt(item: Parser.Item): string {
   }
   return new Date().toISOString();
 }
-
-const MAX_REDIRECTS = 5;
 
 async function fetchFeedXml(feedUrl: string): Promise<string> {
   let currentUrl = feedUrl;

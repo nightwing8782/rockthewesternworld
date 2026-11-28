@@ -8,11 +8,15 @@ import {
   type DiscoveryNoteCandidate,
 } from '../_shared/email.ts';
 import {
+  crawlSourceBlogroll,
   fetchAndParseFeed,
+  isSameSiteDomain,
   normalizeDomain,
   type DispatchOutboundLink,
   type ParsedFeedPost,
 } from '../_shared/feed-parser.ts';
+
+const BLOGROLL_RESCAN_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 interface DispatchSourceRow {
   id: string;
@@ -22,6 +26,7 @@ interface DispatchSourceRow {
   alert_mode: 'instant' | 'daily_digest';
   is_active: boolean;
   last_fetched_at: string | null;
+  blogroll_scanned_at?: string | null;
   created_at: string;
 }
 
@@ -46,6 +51,46 @@ interface CandidateMention {
   sampleTitle: string | null;
   foundViaSourceId: string;
   mentionsInBatch: number;
+  fromBlogrollOnly: boolean;
+}
+
+async function resolveForceBlogrollScan(req: Request): Promise<boolean> {
+  const url = new URL(req.url);
+  const q = url.searchParams.get('scanBlogrolls')?.toLowerCase();
+  if (q === 'true' || q === '1') return true;
+
+  if (req.method === 'POST') {
+    try {
+      const body = await req.clone().json();
+      if (body && (body.scanBlogrolls === true || body.scan_blogrolls === true)) {
+        return true;
+      }
+    } catch {
+      // Optional JSON body
+    }
+  }
+  return false;
+}
+
+function shouldScanBlogroll(
+  source: DispatchSourceRow,
+  forceBlogrollScan: boolean
+): boolean {
+  if (forceBlogrollScan) return true;
+  if (!source.blogroll_scanned_at) return true;
+  const lastMs = Date.parse(source.blogroll_scanned_at);
+  if (Number.isNaN(lastMs)) return true;
+  return Date.now() - lastMs >= BLOGROLL_RESCAN_INTERVAL_MS;
+}
+
+function isAlreadySubscribed(
+  domain: string,
+  subscribedDomains: Set<string>
+): boolean {
+  for (const sub of subscribedDomains) {
+    if (isSameSiteDomain(domain, sub)) return true;
+  }
+  return false;
 }
 
 Deno.serve(async (req: Request) => {
@@ -62,6 +107,8 @@ Deno.serve(async (req: Request) => {
     const supabase = createAdminSupabaseClient();
     const authError = await verifyDispatchAccess(req, supabase);
     if (authError) return authError;
+
+    const forceBlogrollScan = await resolveForceBlogrollScan(req);
 
     const { data: allSourcesData, error: sourcesError } = await supabase
       .from('dispatch_sources')
@@ -97,111 +144,96 @@ Deno.serve(async (req: Request) => {
           source.site_url
         );
 
-        if (parsed.posts.length === 0) {
-          await supabase
-            .from('dispatch_sources')
-            .update({ last_fetched_at: new Date().toISOString() })
-            .eq('id', source.id);
-
-          results.push({
-            sourceId: source.id,
-            sourceName: source.name,
-            alertMode: source.alert_mode,
-            feedUrl: source.feed_url,
-            parsedCount: 0,
-            insertedCount: 0,
-            candidatesTouched: 0,
-            instantAlertsSent: 0,
-          });
-          continue;
-        }
-
-        const guids = parsed.posts.map((p) => p.guid);
-        const urls = parsed.posts.map((p) => p.url);
-
-        const [existingByGuidRes, existingByUrlRes] = await Promise.all([
-          supabase.from('dispatch_posts').select('guid').in('guid', guids),
-          supabase.from('dispatch_posts').select('url').in('url', urls),
-        ]);
-
-        if (existingByGuidRes.error) {
-          throw new Error(
-            `Failed checking existing guids: ${existingByGuidRes.error.message}`
-          );
-        }
-        if (existingByUrlRes.error) {
-          throw new Error(
-            `Failed checking existing urls: ${existingByUrlRes.error.message}`
-          );
-        }
-
-        const existingGuids = new Set(
-          (existingByGuidRes.data ?? []).map((r: { guid: string }) => r.guid)
-        );
-        const existingUrls = new Set(
-          (existingByUrlRes.data ?? []).map((r: { url: string }) => r.url)
-        );
-
-        const seenBatchGuids = new Set<string>();
-        const seenBatchUrls = new Set<string>();
+        let insertedPosts: DispatchPostRow[] = [];
         const freshPosts: ParsedFeedPost[] = [];
 
-        for (const post of parsed.posts) {
-          if (
-            existingGuids.has(post.guid) ||
-            existingUrls.has(post.url) ||
-            seenBatchGuids.has(post.guid) ||
-            seenBatchUrls.has(post.url)
-          ) {
-            continue;
-          }
-          seenBatchGuids.add(post.guid);
-          seenBatchUrls.add(post.url);
-          freshPosts.push(post);
-        }
+        if (parsed.posts.length > 0) {
+          const guids = parsed.posts.map((p) => p.guid);
+          const urls = parsed.posts.map((p) => p.url);
 
-        let insertedPosts: DispatchPostRow[] = [];
-        if (freshPosts.length > 0) {
-          const rowsToInsert = freshPosts.map((post) => ({
-            source_id: source.id,
-            guid: post.guid,
-            title: post.title,
-            url: post.url,
-            author: post.author,
-            published_at: post.published_at,
-            summary: post.summary,
-            content_html: post.content_html,
-            outbound_links: post.outbound_links,
-            is_emailed: false,
-            is_starred: false,
-          }));
+          const [existingByGuidRes, existingByUrlRes] = await Promise.all([
+            supabase.from('dispatch_posts').select('guid').in('guid', guids),
+            supabase.from('dispatch_posts').select('url').in('url', urls),
+          ]);
 
-          const { data: insertedRows, error: insertError } = await supabase
-            .from('dispatch_posts')
-            .insert(rowsToInsert)
-            .select('*');
-
-          if (insertError) {
+          if (existingByGuidRes.error) {
             throw new Error(
-              `Failed inserting dispatch_posts: ${insertError.message}`
+              `Failed checking existing guids: ${existingByGuidRes.error.message}`
+            );
+          }
+          if (existingByUrlRes.error) {
+            throw new Error(
+              `Failed checking existing urls: ${existingByUrlRes.error.message}`
             );
           }
 
-          insertedPosts = (insertedRows ?? []) as DispatchPostRow[];
+          const existingGuids = new Set(
+            (existingByGuidRes.data ?? []).map((r: { guid: string }) => r.guid)
+          );
+          const existingUrls = new Set(
+            (existingByUrlRes.data ?? []).map((r: { url: string }) => r.url)
+          );
+
+          const seenBatchGuids = new Set<string>();
+          const seenBatchUrls = new Set<string>();
+
+          for (const post of parsed.posts) {
+            if (
+              existingGuids.has(post.guid) ||
+              existingUrls.has(post.url) ||
+              seenBatchGuids.has(post.guid) ||
+              seenBatchUrls.has(post.url)
+            ) {
+              continue;
+            }
+            seenBatchGuids.add(post.guid);
+            seenBatchUrls.add(post.url);
+            freshPosts.push(post);
+          }
+
+          if (freshPosts.length > 0) {
+            const rowsToInsert = freshPosts.map((post) => ({
+              source_id: source.id,
+              guid: post.guid,
+              title: post.title,
+              url: post.url,
+              author: post.author,
+              published_at: post.published_at,
+              summary: post.summary,
+              content_html: post.content_html,
+              outbound_links: post.outbound_links,
+              is_emailed: false,
+              is_starred: false,
+            }));
+
+            const { data: insertedRows, error: insertError } = await supabase
+              .from('dispatch_posts')
+              .insert(rowsToInsert)
+              .select('*');
+
+            if (insertError) {
+              throw new Error(
+                `Failed inserting dispatch_posts: ${insertError.message}`
+              );
+            }
+
+            insertedPosts = (insertedRows ?? []) as DispatchPostRow[];
+          }
         }
 
-        // Aggregate Discovery Radar candidates from newly inserted posts only
+        // 1. Aggregate Discovery Radar candidates from newly inserted posts
         const candidateMap = new Map<string, CandidateMention>();
         for (const post of freshPosts) {
           const domainsInPost = new Set<string>();
           for (const link of post.outbound_links) {
-            if (subscribedDomains.has(link.domain)) continue;
+            if (isAlreadySubscribed(link.domain, subscribedDomains)) continue;
             if (domainsInPost.has(link.domain)) continue;
             domainsInPost.add(link.domain);
 
             const existing = candidateMap.get(link.domain);
             if (existing) {
               existing.mentionsInBatch += 1;
+              existing.fromBlogrollOnly = false;
             } else {
               candidateMap.set(link.domain, {
                 domain: link.domain,
@@ -209,12 +241,41 @@ Deno.serve(async (req: Request) => {
                 sampleTitle: link.anchor_text || post.title,
                 foundViaSourceId: source.id,
                 mentionsInBatch: 1,
+                fromBlogrollOnly: false,
               });
             }
           }
         }
 
+        // 2. V1.1 Homepage Blogroll Crawler (runs on initial add, weekly, or explicit scanBlogrolls=true)
+        let blogrollScanned = false;
+        let blogrollPagesScanned = 0;
+        let blogrollLinksFound = 0;
+
+        if (shouldScanBlogroll(source, forceBlogrollScan)) {
+          const crawl = await crawlSourceBlogroll(source.site_url);
+          blogrollScanned = true;
+          blogrollPagesScanned = crawl.pagesScanned.length;
+          blogrollLinksFound = crawl.links.length;
+
+          for (const link of crawl.links) {
+            if (isAlreadySubscribed(link.domain, subscribedDomains)) continue;
+            if (candidateMap.has(link.domain)) continue;
+
+            candidateMap.set(link.domain, {
+              domain: link.domain,
+              samplePostUrl: link.url,
+              sampleTitle:
+                link.anchor_text || `Blogroll recommendation via ${source.name}`,
+              foundViaSourceId: source.id,
+              mentionsInBatch: 1,
+              fromBlogrollOnly: true,
+            });
+          }
+        }
+
         let candidatesTouched = 0;
+        let blogrollCandidatesAdded = 0;
         const newlyDiscoveredDomains = new Set<string>();
         const candidateDomains = Array.from(candidateMap.keys());
 
@@ -222,7 +283,7 @@ Deno.serve(async (req: Request) => {
           const { data: existingCandidates, error: fetchCandidatesErr } =
             await supabase
               .from('dispatch_candidates')
-              .select('id, domain, mention_count')
+              .select('id, domain, mention_count, status')
               .in('domain', candidateDomains);
 
           if (fetchCandidatesErr) {
@@ -233,10 +294,12 @@ Deno.serve(async (req: Request) => {
 
           const existingByDomain = new Map(
             (existingCandidates ?? []).map(
-              (c: { id: string; domain: string; mention_count: number }) => [
-                c.domain,
-                c,
-              ]
+              (c: {
+                id: string;
+                domain: string;
+                mention_count: number;
+                status: string;
+              }) => [c.domain, c]
             )
           );
 
@@ -246,6 +309,10 @@ Deno.serve(async (req: Request) => {
           for (const mention of candidateMap.values()) {
             const existing = existingByDomain.get(mention.domain);
             if (existing) {
+              // Do not inflate mention_count on repeat blogroll scans of already-known domains
+              if (mention.fromBlogrollOnly) {
+                continue;
+              }
               const { error: updateErr } = await supabase
                 .from('dispatch_candidates')
                 .update({
@@ -266,6 +333,9 @@ Deno.serve(async (req: Request) => {
               candidatesTouched += 1;
             } else {
               newlyDiscoveredDomains.add(mention.domain);
+              if (mention.fromBlogrollOnly) {
+                blogrollCandidatesAdded += 1;
+              }
               newCandidates.push({
                 domain: mention.domain,
                 sample_post_url: mention.samplePostUrl,
@@ -348,14 +418,22 @@ Deno.serve(async (req: Request) => {
           }
         }
 
+        const nowIso = new Date().toISOString();
+        const sourceUpdate: Record<string, string> = {
+          last_fetched_at: nowIso,
+        };
+        if (blogrollScanned && 'blogroll_scanned_at' in source) {
+          sourceUpdate.blogroll_scanned_at = nowIso;
+        }
+
         const { error: touchErr } = await supabase
           .from('dispatch_sources')
-          .update({ last_fetched_at: new Date().toISOString() })
+          .update(sourceUpdate)
           .eq('id', source.id);
 
         if (touchErr) {
           throw new Error(
-            `Failed updating last_fetched_at: ${touchErr.message}`
+            `Failed updating dispatch_sources timestamps: ${touchErr.message}`
           );
         }
 
@@ -367,6 +445,10 @@ Deno.serve(async (req: Request) => {
           parsedCount: parsed.posts.length,
           insertedCount: insertedPosts.length,
           candidatesTouched,
+          blogrollScanned,
+          blogrollPagesScanned,
+          blogrollLinksFound,
+          blogrollCandidatesAdded,
           instantAlertsSent,
           ...(instantAlertErrors.length > 0 ? { instantAlertErrors } : {}),
         });
@@ -379,6 +461,10 @@ Deno.serve(async (req: Request) => {
           parsedCount: 0,
           insertedCount: 0,
           candidatesTouched: 0,
+          blogrollScanned: false,
+          blogrollPagesScanned: 0,
+          blogrollLinksFound: 0,
+          blogrollCandidatesAdded: 0,
           instantAlertsSent: 0,
           error: err instanceof Error ? err.message : String(err),
         });
@@ -391,6 +477,10 @@ Deno.serve(async (req: Request) => {
     );
     const candidatesTouched = results.reduce(
       (sum, r) => sum + r.candidatesTouched,
+      0
+    );
+    const blogrollCandidatesAdded = results.reduce(
+      (sum, r) => sum + r.blogrollCandidatesAdded,
       0
     );
     const instantAlertsSent = results.reduce(
@@ -411,6 +501,7 @@ Deno.serve(async (req: Request) => {
       sourcesProcessed: activeSources.length,
       newPostsInserted,
       candidatesTouched,
+      blogrollCandidatesAdded,
       instantAlertsSent,
       results,
     });

@@ -532,63 +532,72 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
 
   const [syncing, setSyncing] = useState<boolean>(false);
 
-  const syncFeedsNow = useCallback(async (): Promise<
-    DispatchActionResult<{
-      sourcesProcessed: number;
-      newPostsInserted: number;
-      candidatesTouched: number;
-    }>
-  > => {
-    if (!userId) {
-      return {
-        ok: false,
-        error: 'Sign in with your Studio credentials to sync feeds.',
-      };
-    }
-
-    setSyncing(true);
-    try {
-      const supabase = createClient();
-      const { data, error } = await supabase.functions.invoke(
-        'dispatch-ingest',
-        { body: {} }
-      );
-
-      if (error) {
+  const syncFeedsNow = useCallback(
+    async (options?: {
+      scanBlogrolls?: boolean;
+    }): Promise<
+      DispatchActionResult<{
+        sourcesProcessed: number;
+        newPostsInserted: number;
+        candidatesTouched: number;
+        blogrollCandidatesAdded: number;
+      }>
+    > => {
+      if (!userId) {
         return {
           ok: false,
-          error:
-            error.message ||
-            'Could not reach the dispatch-ingest Supabase Edge Function.',
+          error: 'Sign in with your Studio credentials to sync feeds.',
         };
       }
 
-      if (data && data.ok === false && data.error) {
-        return { ok: false, error: String(data.error) };
+      setSyncing(true);
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase.functions.invoke(
+          'dispatch-ingest',
+          {
+            body: options?.scanBlogrolls ? { scanBlogrolls: true } : {},
+          }
+        );
+
+        if (error) {
+          return {
+            ok: false,
+            error:
+              error.message ||
+              'Could not reach the dispatch-ingest Supabase Edge Function.',
+          };
+        }
+
+        if (data && data.ok === false && data.error) {
+          return { ok: false, error: String(data.error) };
+        }
+
+        await loadAll(true);
+
+        return {
+          ok: true,
+          data: {
+            sourcesProcessed: Number(data?.sourcesProcessed ?? 0),
+            newPostsInserted: Number(data?.newPostsInserted ?? 0),
+            candidatesTouched: Number(data?.candidatesTouched ?? 0),
+            blogrollCandidatesAdded: Number(data?.blogrollCandidatesAdded ?? 0),
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed invoking dispatch-ingest Edge Function.',
+        };
+      } finally {
+        setSyncing(false);
       }
-
-      await loadAll(true);
-
-      return {
-        ok: true,
-        data: {
-          sourcesProcessed: Number(data?.sourcesProcessed ?? 0),
-          newPostsInserted: Number(data?.newPostsInserted ?? 0),
-          candidatesTouched: Number(data?.candidatesTouched ?? 0),
-        },
-      };
-    } catch (err) {
-      return {
-        ok: false,
-        error:
-          err instanceof Error
-            ? err.message
-            : 'Failed invoking dispatch-ingest Edge Function.',
-      };
-    } finally {
-      setSyncing(false);
-    }
-  }, [userId, loadAll]);
+    },
+    [userId, loadAll]
+  );
 
   return {
     sources,

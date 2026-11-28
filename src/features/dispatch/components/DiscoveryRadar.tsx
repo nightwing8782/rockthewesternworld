@@ -9,6 +9,15 @@ import type { DispatchActionResult } from '../hooks/useDispatchData';
 
 interface DiscoveryRadarProps {
   candidates: DispatchRadarCandidateItem[];
+  syncing?: boolean;
+  onScanBlogrolls?: () => Promise<
+    DispatchActionResult<{
+      sourcesProcessed: number;
+      newPostsInserted: number;
+      candidatesTouched: number;
+      blogrollCandidatesAdded: number;
+    }>
+  >;
   onPromote: (
     candidate: DispatchRadarCandidateItem,
     manualFeedUrl?: string
@@ -34,6 +43,8 @@ function formatShortDate(isoDate: string): string {
 
 export function DiscoveryRadar({
   candidates,
+  syncing = false,
+  onScanBlogrolls,
   onPromote,
   onDismiss,
 }: DiscoveryRadarProps) {
@@ -49,6 +60,27 @@ export function DiscoveryRadar({
     type: 'success' | 'error';
     message: string;
   } | null>(null);
+
+  const handleScanBlogrolls = async () => {
+    if (!onScanBlogrolls) return;
+    setFeedback(null);
+    const result = await onScanBlogrolls();
+    if (!result.ok) {
+      setFeedback({ type: 'error', message: `Blogroll scan failed: ${result.error}` });
+      return;
+    }
+
+    const { sourcesProcessed, blogrollCandidatesAdded, candidatesTouched } =
+      result.data;
+    const discovered = Math.max(blogrollCandidatesAdded, candidatesTouched);
+    setFeedback({
+      type: 'success',
+      message:
+        discovered > 0
+          ? `Scanned ${sourcesProcessed} VIP ${sourcesProcessed === 1 ? 'homepage' : 'homepages'} · ${discovered} ${discovered === 1 ? 'blog' : 'blogs'} surfaced on Discovery Radar.`
+          : `Scanned ${sourcesProcessed} VIP ${sourcesProcessed === 1 ? 'homepage' : 'homepages'} · Discovery Radar is up to date.`,
+    });
+  };
 
   const handlePromote = async (
     candidate: DispatchRadarCandidateItem,
@@ -101,14 +133,28 @@ export function DiscoveryRadar({
 
   return (
     <section aria-label="Discovery Radar" className="space-y-6">
-      <div className="border-b-2 border-[#1C1917] pb-3">
-        <h2 className="font-display text-xl font-bold uppercase tracking-wider text-[#1C1917]">
-          ◆ Discovery Radar
-        </h2>
-        <p className="mt-1 text-sm font-serif text-[#57534E]">
-          External blogs and independent writers linked by your VIP sources,
-          ranked by how often they&apos;re cited.
-        </p>
+      <div className="flex flex-col gap-3 border-b-2 border-[#1C1917] pb-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h2 className="font-display text-xl font-bold uppercase tracking-wider text-[#1C1917]">
+            ◆ Discovery Radar
+          </h2>
+          <p className="mt-1 text-sm font-serif text-[#57534E]">
+            External blogs discovered from your VIP writers&apos; essays,
+            sidebars, and homepage blogrolls.
+          </p>
+        </div>
+
+        {onScanBlogrolls && (
+          <button
+            id="scan-blogrolls-btn"
+            type="button"
+            disabled={syncing}
+            onClick={handleScanBlogrolls}
+            className="shrink-0 border border-[#1C1917] bg-[#FAF8F5] px-3.5 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
+          >
+            {syncing ? 'Scanning Blogrolls…' : 'Scan VIP Blogrolls'}
+          </button>
+        )}
       </div>
 
       {feedback && (

@@ -32,11 +32,12 @@ interface DispatchShellProps {
   syncing: boolean;
   loadError: string | null;
   onRefresh: () => void;
-  onSyncFeedsNow: () => Promise<
+  onSyncFeedsNow: (options?: { scanBlogrolls?: boolean }) => Promise<
     DispatchActionResult<{
       sourcesProcessed: number;
       newPostsInserted: number;
       candidatesTouched: number;
+      blogrollCandidatesAdded: number;
     }>
   >;
   onSignOut: () => Promise<void>;
@@ -564,6 +565,10 @@ export function DispatchShell({
               {activeTab === 'radar' && (
                 <DiscoveryRadar
                   candidates={candidates}
+                  syncing={syncing}
+                  onScanBlogrolls={() =>
+                    onSyncFeedsNow({ scanBlogrolls: true })
+                  }
                   onPromote={onPromoteCandidate}
                   onDismiss={onDismissCandidate}
                 />
