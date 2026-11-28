@@ -117,7 +117,18 @@ export function DispatchShell({
   onSendToStudioDraft,
 }: DispatchShellProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<TabKey>('feed');
+  const [quickAddUrl, setQuickAddUrl] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('addUrl');
+    return raw?.trim() || null;
+  });
+  const [activeTab, setActiveTab] = useState<TabKey>(() => {
+    if (typeof window === 'undefined') return 'feed';
+    const hasAddUrl = Boolean(
+      new URLSearchParams(window.location.search).get('addUrl')?.trim()
+    );
+    return hasAddUrl ? 'sources' : 'feed';
+  });
   const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<Set<string>>(new Set());
@@ -126,6 +137,17 @@ export function DispatchShell({
     type: 'info' | 'error';
     message: string;
   } | null>(null);
+
+  const handleClearQuickAdd = () => {
+    setQuickAddUrl(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('addUrl')) {
+        url.searchParams.delete('addUrl');
+        window.history.replaceState({}, '', url.pathname + url.search);
+      }
+    }
+  };
 
   const activePost = useMemo(
     () => posts.find((p) => p.id === activePostId) ?? null,
@@ -552,6 +574,10 @@ export function DispatchShell({
               {activeTab === 'sources' && (
                 <SourcesManager
                   sources={sources}
+                  quickAddUrl={quickAddUrl}
+                  syncing={syncing}
+                  onClearQuickAdd={handleClearQuickAdd}
+                  onSyncNow={() => onSyncFeedsNow()}
                   onAddSource={onAddSource}
                   onUpdateAlertMode={onUpdateAlertMode}
                   onToggleActive={onToggleSourceActive}

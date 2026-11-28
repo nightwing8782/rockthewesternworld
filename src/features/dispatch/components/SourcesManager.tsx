@@ -1,11 +1,31 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { Bookmark, Check, Copy, RefreshCw, Smartphone, X } from 'lucide-react';
 import type { DispatchAlertMode, DispatchSource } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
+import {
+  deriveSiteHomeUrl,
+  discoverFeedInBrowser,
+  extractHostnameLabel,
+} from '../utils/feedDiscovery';
+
+const QUICK_ADD_PREFIX = 'https://rockthewesternworld.com/dispatch/?addUrl=';
+const BOOKMARKLET_CODE = `javascript:(function(){window.open('${QUICK_ADD_PREFIX}'+encodeURIComponent(location.href),'_blank');})();`;
 
 interface SourcesManagerProps {
   sources: DispatchSource[];
+  quickAddUrl?: string | null;
+  syncing?: boolean;
+  onClearQuickAdd?: () => void;
+  onSyncNow?: () => Promise<
+    DispatchActionResult<{
+      sourcesProcessed: number;
+      newPostsInserted: number;
+      candidatesTouched: number;
+      blogrollCandidatesAdded: number;
+    }>
+  >;
   onAddSource: (input: {
     siteUrl: string;
     alertMode: DispatchAlertMode;
@@ -36,25 +56,105 @@ function formatLastFetched(isoDate: string | null): string {
 
 export function SourcesManager({
   sources,
+  quickAddUrl = null,
+  syncing = false,
+  onClearQuickAdd,
+  onSyncNow,
   onAddSource,
   onUpdateAlertMode,
   onToggleActive,
 }: SourcesManagerProps) {
-  const [siteUrl, setSiteUrl] = useState('');
+  const [siteUrl, setSiteUrl] = useState(() => quickAddUrl ?? '');
   const [alertMode, setAlertMode] = useState<DispatchAlertMode>('daily_digest');
   const [showManual, setShowManual] = useState(false);
   const [manualFeedUrl, setManualFeedUrl] = useState('');
   const [manualName, setManualName] = useState('');
   const [isAdding, setIsAdding] = useState(false);
+  const [isProbingQuickAdd, setIsProbingQuickAdd] = useState(
+    Boolean(quickAddUrl)
+  );
+  const [quickAddStatus, setQuickAddStatus] = useState<string | null>(
+    quickAddUrl ? 'Scanning shared URL for RSS/Atom feed…' : null
+  );
+  const [showSyncHint, setShowSyncHint] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
+  const [showQuickAddGuide, setShowQuickAddGuide] = useState(false);
+  const [copiedKey, setCopiedKey] = useState<'bookmarklet' | 'shortcut' | null>(
+    null
+  );
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
   } | null>(null);
 
+  // V1.3: Auto-discover feed details when arriving via `?addUrl=` from iPad Safari / Bookmarklet
+  useEffect(() => {
+    if (!quickAddUrl) return;
+    let cancelled = false;
+
+    discoverFeedInBrowser(quickAddUrl)
+      .then((discovered) => {
+        if (cancelled) return;
+        const resolvedHome =
+          discovered.siteUrl || deriveSiteHomeUrl(quickAddUrl) || quickAddUrl;
+        setSiteUrl(resolvedHome);
+        if (discovered.siteTitle) {
+          setManualName(discovered.siteTitle);
+        } else {
+          setManualName(extractHostnameLabel(resolvedHome));
+        }
+
+        if (discovered.feedUrl) {
+          setManualFeedUrl(discovered.feedUrl);
+          setShowManual(true);
+          setQuickAddStatus(
+            `Detected feed for ${discovered.siteTitle || extractHostnameLabel(resolvedHome)} — tap Subscribe below to add.`
+          );
+        } else {
+          setShowManual(true);
+          setQuickAddStatus(
+            'Could not auto-detect an RSS/Atom feed from the shared URL — paste the direct feed URL below to subscribe.'
+          );
+        }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setShowManual(true);
+        setQuickAddStatus(
+          'Auto-discovery timed out — paste the direct RSS/Atom feed URL below to subscribe.'
+        );
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsProbingQuickAdd(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [quickAddUrl]);
+
+  const handleCopyText = async (
+    key: 'bookmarklet' | 'shortcut',
+    value: string
+  ) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey(null), 2000);
+    } catch {
+      setFeedback({
+        type: 'error',
+        message: 'Clipboard access blocked — select and copy the text manually.',
+      });
+    }
+  };
+
   const handleAddSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setFeedback(null);
+    setShowSyncHint(false);
     setIsAdding(true);
 
     const result = await onAddSource({
@@ -78,9 +178,12 @@ export function SourcesManager({
     setManualFeedUrl('');
     setManualName('');
     setShowManual(false);
+    setQuickAddStatus(null);
+    setShowSyncHint(true);
+    onClearQuickAdd?.();
     setFeedback({
       type: 'success',
-      message: `Added "${result.data.name}" (${result.data.feed_url}). Click "Sync Feeds Now" to ingest posts immediately, or wait for the hourly pg_cron sync.`,
+      message: `Added "${result.data.name}" (${result.data.feed_url}).`,
     });
   };
 
@@ -109,6 +212,53 @@ export function SourcesManager({
 
   return (
     <section aria-label="VIP Sources" className="space-y-8">
+      {/* V1.3 Quick-Add Arrival Banner */}
+      {quickAddUrl && (
+        <div
+          id="quick-add-banner"
+          className="border-2 border-[#1E40AF] bg-[#F2ECE1] p-4 text-xs font-serif text-[#1C1917]"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <p className="font-display text-[11px] font-bold uppercase tracking-[0.18em] text-[#1E40AF]">
+                ◆ Safari Quick-Add Ready
+              </p>
+              <p className="truncate font-mono text-[11px] text-[#57534E]">
+                {quickAddUrl}
+              </p>
+              {quickAddStatus && (
+                <p
+                  className={`text-xs ${
+                    isProbingQuickAdd
+                      ? 'text-[#B45309] animate-pulse'
+                      : 'text-[#1C1917]'
+                  }`}
+                >
+                  {quickAddStatus}
+                </p>
+              )}
+            </div>
+            {onClearQuickAdd && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSiteUrl('');
+                  setManualFeedUrl('');
+                  setManualName('');
+                  setShowManual(false);
+                  setQuickAddStatus(null);
+                  onClearQuickAdd();
+                }}
+                aria-label="Dismiss Quick-Add"
+                className="p-1 text-[#66615C] hover:text-[#1C1917] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Add Writer URL form */}
       <form
         id="add-writer-form"
@@ -119,21 +269,36 @@ export function SourcesManager({
           <h2 className="font-display text-lg font-bold uppercase tracking-wider text-[#1C1917]">
             ◆ Add a VIP Writer
           </h2>
-          <button
-            id="toggle-manual-feed-btn"
-            type="button"
-            onClick={() => setShowManual((v) => !v)}
-            className="text-xs font-serif text-[#66615C] underline underline-offset-4 hover:text-[#1E40AF] cursor-pointer"
-          >
-            {showManual
-              ? 'Hide manual feed override'
-              : 'Specify feed URL manually'}
-          </button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              id="toggle-quick-add-guide-btn"
+              type="button"
+              onClick={() => setShowQuickAddGuide((v) => !v)}
+              className="inline-flex items-center gap-1 text-xs font-serif text-[#1E40AF] underline underline-offset-4 hover:text-[#1C1917] cursor-pointer"
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>
+                {showQuickAddGuide
+                  ? 'Hide iPad / Safari setup'
+                  : 'iPad Shortcut & Bookmarklet'}
+              </span>
+            </button>
+            <button
+              id="toggle-manual-feed-btn"
+              type="button"
+              onClick={() => setShowManual((v) => !v)}
+              className="text-xs font-serif text-[#66615C] underline underline-offset-4 hover:text-[#1E40AF] cursor-pointer"
+            >
+              {showManual
+                ? 'Hide manual feed override'
+                : 'Specify feed URL manually'}
+            </button>
+          </div>
         </div>
 
         <p className="mt-1.5 text-sm font-serif text-[#57534E]">
-          Paste any independent blog or site URL to auto-detect its RSS or Atom
-          feed, or enter the direct feed URL manually.
+          Paste any blog homepage or article URL to auto-detect its RSS or Atom
+          feed, or share directly from iPad Safari.
         </p>
 
         <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -147,7 +312,7 @@ export function SourcesManager({
             value={siteUrl}
             onChange={(e) => setSiteUrl(e.target.value)}
             placeholder="https://example-writer.com"
-            disabled={isAdding}
+            disabled={isAdding || isProbingQuickAdd}
             className="flex-1 border border-[#DDD5C7] bg-white px-3.5 py-2.5 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
           />
 
@@ -158,7 +323,7 @@ export function SourcesManager({
             id="writer-alert-mode-select"
             value={alertMode}
             onChange={(e) => setAlertMode(e.target.value as DispatchAlertMode)}
-            disabled={isAdding}
+            disabled={isAdding || isProbingQuickAdd}
             className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
           >
             <option value="daily_digest">Daily Digest</option>
@@ -168,10 +333,16 @@ export function SourcesManager({
           <button
             id="add-writer-submit-btn"
             type="submit"
-            disabled={isAdding || !siteUrl.trim()}
+            disabled={isAdding || isProbingQuickAdd || !siteUrl.trim()}
             className="border border-[#1C1917] bg-[#1C1917] px-5 py-2.5 text-xs font-display uppercase tracking-widest font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50"
           >
-            {isAdding ? 'Discovering…' : 'Discover & Add'}
+            {isProbingQuickAdd
+              ? 'Scanning…'
+              : isAdding
+                ? 'Subscribing…'
+                : quickAddUrl && manualFeedUrl
+                  ? 'Confirm & Subscribe'
+                  : 'Discover & Add'}
           </button>
         </div>
 
@@ -213,17 +384,143 @@ export function SourcesManager({
         )}
 
         {feedback && (
-          <p
+          <div
             id="sources-feedback"
             role="status"
-            className={`mt-3 border-l-2 pl-3 text-xs font-serif leading-relaxed ${
+            className={`mt-3 flex flex-wrap items-center justify-between gap-3 border-l-2 pl-3 text-xs font-serif leading-relaxed ${
               feedback.type === 'error'
                 ? 'border-red-700 text-red-800'
                 : 'border-[#B45309] text-[#292524]'
             }`}
           >
-            {feedback.message}
-          </p>
+            <span>{feedback.message}</span>
+            {showSyncHint && onSyncNow && (
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={async () => {
+                  const syncRes = await onSyncNow();
+                  if (syncRes.ok) {
+                    setShowSyncHint(false);
+                    setFeedback({
+                      type: 'success',
+                      message: `Synced ${syncRes.data.newPostsInserted} new posts & ${syncRes.data.blogrollCandidatesAdded} blogroll discoveries.`,
+                    });
+                  } else {
+                    setFeedback({
+                      type: 'error',
+                      message: `Sync failed: ${syncRes.error}`,
+                    });
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-[#1E40AF] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1D4ED8] cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${syncing ? 'animate-spin' : ''}`}
+                />
+                <span>{syncing ? 'Syncing…' : 'Sync Posts & Blogroll Now'}</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* V1.3 Collapsible iPad Shortcut & Safari Bookmarklet Setup Panel */}
+        {showQuickAddGuide && (
+          <div className="mt-5 space-y-4 border-t-2 border-double border-[#DDD5C7] pt-5 text-xs font-serif text-[#44403C]">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {/* iPadOS / iOS Share Sheet Shortcut */}
+              <div className="border border-[#DDD5C7] bg-[#F2ECE1]/60 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-[#1C1917]">
+                    <Smartphone className="w-3.5 h-3.5 text-[#B45309]" />
+                    <span>iPad / iOS Share Sheet Shortcut</span>
+                  </span>
+                </div>
+                <ol className="list-decimal space-y-1.5 pl-4 leading-relaxed text-[#44403C]">
+                  <li>
+                    Open Apple <strong>Shortcuts</strong> → tap <strong>+</strong> →
+                    name it <strong>Add to Dispatch</strong>.
+                  </li>
+                  <li>
+                    Tap the info <strong>(i)</strong> icon → enable{' '}
+                    <strong>Show in Share Sheet</strong> (accepts{' '}
+                    <em>Safari web pages</em> &amp; <em>URLs</em>).
+                  </li>
+                  <li>
+                    Add action <strong>URL Encode</strong> (Input:{' '}
+                    <em>Shortcut Input</em>).
+                  </li>
+                  <li>
+                    Add action <strong>Open URLs</strong> and paste the prefix
+                    below followed immediately by the{' '}
+                    <em>URL Encoded Text</em> variable.
+                  </li>
+                </ol>
+                <div className="pt-1">
+                  <code className="block truncate border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917]">
+                    {QUICK_ADD_PREFIX}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyText('shortcut', QUICK_ADD_PREFIX)}
+                    className="mt-2 inline-flex items-center gap-1.5 border border-[#1C1917] bg-[#1C1917] px-3 py-1 text-[10px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] cursor-pointer"
+                  >
+                    {copiedKey === 'shortcut' ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copied Prefix</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Shortcut URL Prefix</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Safari / Desktop Bookmarklet */}
+              <div className="border border-[#DDD5C7] bg-[#F2ECE1]/60 p-4 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-[#1C1917]">
+                    <Bookmark className="w-3.5 h-3.5 text-[#1E40AF]" />
+                    <span>Safari / Desktop Bookmarklet</span>
+                  </span>
+                </div>
+                <p className="leading-relaxed text-[#44403C]">
+                  Create any bookmark in your Safari Favorites Bar named{' '}
+                  <strong>+ Dispatch</strong>, edit its address, and paste the
+                  one-line bookmarklet below. Clicking it on any blog or
+                  Substack opens this page pre-filled and ready to subscribe.
+                </p>
+                <div className="pt-1">
+                  <code className="block overflow-x-auto whitespace-nowrap border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917]">
+                    {BOOKMARKLET_CODE}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText('bookmarklet', BOOKMARKLET_CODE)
+                    }
+                    className="mt-2 inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-3 py-1 text-[10px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] cursor-pointer"
+                  >
+                    {copiedKey === 'bookmarklet' ? (
+                      <>
+                        <Check className="w-3 h-3" />
+                        <span>Copied Bookmarklet</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy Bookmarklet Code</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
         )}
       </form>
 

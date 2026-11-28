@@ -13,6 +13,7 @@ import type {
   DispatchSource,
 } from '@/types/dispatch';
 import {
+  deriveSiteHomeUrl,
   discoverFeedInBrowser,
   extractHostnameLabel,
   normalizeHttpUrl,
@@ -218,14 +219,16 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       manualFeedUrl?: string;
       manualName?: string;
     }): Promise<DispatchActionResult<DispatchSource>> => {
-      const normalizedSiteUrl = normalizeHttpUrl(input.siteUrl);
-      if (!normalizedSiteUrl) {
+      const normalizedInputUrl = normalizeHttpUrl(input.siteUrl);
+      if (!normalizedInputUrl) {
         return {
           ok: false,
           error: 'Please enter a valid http(s) website URL.',
         };
       }
 
+      let resolvedSiteUrl =
+        deriveSiteHomeUrl(normalizedInputUrl) || normalizedInputUrl;
       let feedUrl: string | null = input.manualFeedUrl?.trim()
         ? normalizeHttpUrl(input.manualFeedUrl)
         : null;
@@ -239,8 +242,11 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       }
 
       if (!feedUrl) {
-        const discovered = await discoverFeedInBrowser(normalizedSiteUrl);
+        const discovered = await discoverFeedInBrowser(normalizedInputUrl);
         feedUrl = discovered.feedUrl;
+        if (discovered.siteUrl) {
+          resolvedSiteUrl = discovered.siteUrl;
+        }
         if (!resolvedName && discovered.siteTitle) {
           resolvedName = discovered.siteTitle;
         }
@@ -255,7 +261,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       }
 
       if (!resolvedName) {
-        resolvedName = extractHostnameLabel(normalizedSiteUrl);
+        resolvedName = extractHostnameLabel(resolvedSiteUrl);
       }
 
       try {
@@ -264,7 +270,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
           .from('dispatch_sources')
           .insert({
             name: resolvedName,
-            site_url: normalizedSiteUrl,
+            site_url: resolvedSiteUrl,
             feed_url: feedUrl,
             alert_mode: input.alertMode,
             is_active: true,
@@ -286,7 +292,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         setSources((prev) => [...prev, inserted]);
 
         // Mark matching discovery candidate as subscribed if present
-        const domain = extractHostnameLabel(normalizedSiteUrl).toLowerCase();
+        const domain = extractHostnameLabel(resolvedSiteUrl).toLowerCase();
         await supabase
           .from('dispatch_candidates')
           .update({ status: 'subscribed' })
