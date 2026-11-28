@@ -677,3 +677,197 @@ export async function fetchAndParseFeed(
     posts,
   };
 }
+
+export interface DiscoveredFeedInfo {
+  feedUrl: string | null;
+  siteTitle: string | null;
+  siteUrl: string | null;
+}
+
+function deriveHomeUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (
+      (host === 'medium.com' || host === 'substack.com') &&
+      segments[0]?.startsWith('@')
+    ) {
+      return `${parsed.origin}/${segments[0]}/`;
+    }
+    return `${parsed.origin}/`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Server-side RSS/Atom auto-discovery (zero CORS proxy dependency).
+ * Inspects `<link rel="alternate">`, `og:site_name`, `<title>`, and common feed paths.
+ */
+export async function discoverFeedFromUrl(
+  rawUrl: string
+): Promise<DiscoveredFeedInfo> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return { feedUrl: null, siteTitle: null, siteUrl: null };
+  const normalizedInput = /^https?:\/\//i.test(trimmed)
+    ? trimmed
+    : `https://${trimmed}`;
+
+  let parsedInput: URL;
+  try {
+    parsedInput = new URL(normalizedInput);
+    if (parsedInput.protocol !== 'http:' && parsedInput.protocol !== 'https:') {
+      return { feedUrl: null, siteTitle: null, siteUrl: null };
+    }
+  } catch {
+    return { feedUrl: null, siteTitle: null, siteUrl: null };
+  }
+
+  const homeUrl = deriveHomeUrl(parsedInput.toString());
+  const feedTypes = new Set([
+    'application/rss+xml',
+    'application/atom+xml',
+    'application/xml',
+    'text/xml',
+  ]);
+
+  const extractFromHtml = (html: string, baseUrl: string) => {
+    const $ = cheerio.load(html);
+    const ogSiteName =
+      $('meta[property="og:site_name"]')
+        .attr('content')
+        ?.replace(/\s+/g, ' ')
+        .trim() || null;
+    const pageTitle =
+      $('title').first().text().replace(/\s+/g, ' ').trim() || null;
+    const siteTitle = ogSiteName || pageTitle;
+
+    let foundFeed: string | null = null;
+    $('link[rel~="alternate"][href]').each((_, el) => {
+      if (foundFeed) return;
+      const type = $(el).attr('type')?.toLowerCase().split(';')[0]?.trim();
+      const href = $(el).attr('href')?.trim();
+      if (type && feedTypes.has(type) && href && !/\/comments\/feed\/?$/i.test(href)) {
+        try {
+          foundFeed = new URL(href, baseUrl).toString();
+        } catch {
+          // Ignore malformed relative href
+        }
+      }
+    });
+
+    return { feedUrl: foundFeed, siteTitle };
+  };
+
+  let bestTitle: string | null = null;
+  let resolvedHome = homeUrl;
+
+  try {
+    const res = await fetch(parsedInput.toString(), {
+      method: 'GET',
+      redirect: 'follow',
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+      signal: AbortSignal.timeout(BLOGROLL_TIMEOUT_MS),
+    });
+
+    if (res.ok) {
+      const finalUrl = res.url || parsedInput.toString();
+      resolvedHome = deriveHomeUrl(finalUrl);
+      const body = await res.text();
+
+      if (/^\s*<\?xml/i.test(body) || /<(rss|feed)\b/i.test(body.slice(0, 600))) {
+        const titleMatch = body.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const feedTitle = titleMatch
+          ? titleMatch[1]
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+          : null;
+        return {
+          feedUrl: finalUrl,
+          siteTitle: feedTitle || null,
+          siteUrl: resolvedHome,
+        };
+      }
+
+      const fromInput = extractFromHtml(body, finalUrl);
+      bestTitle = fromInput.siteTitle;
+      if (fromInput.feedUrl) {
+        return {
+          feedUrl: fromInput.feedUrl,
+          siteTitle: bestTitle,
+          siteUrl: resolvedHome,
+        };
+      }
+
+      // If input was a deep article URL, also inspect the publication homepage
+      if (finalUrl !== resolvedHome) {
+        const homePage = await fetchPageHtml(resolvedHome);
+        if (homePage) {
+          const fromHome = extractFromHtml(homePage.html, homePage.finalUrl);
+          bestTitle = fromHome.siteTitle || bestTitle;
+          if (fromHome.feedUrl) {
+            return {
+              feedUrl: fromHome.feedUrl,
+              siteTitle: bestTitle,
+              siteUrl: deriveHomeUrl(homePage.finalUrl),
+            };
+          }
+        }
+      }
+    }
+  } catch {
+    // Fall through to common feed endpoint probes
+  }
+
+  const commonPaths = [
+    '/feed/',
+    '/feed',
+    '/rss.xml',
+    '/atom.xml',
+    '/index.xml',
+    '/feeds/posts/default',
+  ];
+
+  for (const path of commonPaths) {
+    try {
+      const candidate = new URL(path, resolvedHome).toString();
+      const probe = await fetch(candidate, {
+        method: 'GET',
+        redirect: 'follow',
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(6_000),
+      });
+      if (!probe.ok) continue;
+      const contentType = probe.headers.get('content-type')?.toLowerCase() ?? '';
+      const preview = (await probe.text()).slice(0, 800);
+      if (
+        contentType.includes('xml') ||
+        contentType.includes('rss') ||
+        contentType.includes('atom') ||
+        /<(rss|feed)\b/i.test(preview)
+      ) {
+        const titleMatch = preview.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        const feedTitle = titleMatch
+          ? titleMatch[1]
+              .replace(/<!\[CDATA\[|\]\]>/g, '')
+              .replace(/\s+/g, ' ')
+              .trim()
+          : null;
+        return {
+          feedUrl: probe.url || candidate,
+          siteTitle: bestTitle || feedTitle || null,
+          siteUrl: resolvedHome,
+        };
+      }
+    } catch {
+      // Ignore probe timeout/errors
+    }
+  }
+
+  return { feedUrl: null, siteTitle: bestTitle, siteUrl: resolvedHome };
+}

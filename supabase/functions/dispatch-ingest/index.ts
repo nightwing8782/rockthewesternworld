@@ -9,6 +9,7 @@ import {
 } from '../_shared/email.ts';
 import {
   crawlSourceBlogroll,
+  discoverFeedFromUrl,
   fetchAndParseFeed,
   isSameSiteDomain,
   normalizeDomain,
@@ -54,22 +55,33 @@ interface CandidateMention {
   fromBlogrollOnly: boolean;
 }
 
-async function resolveForceBlogrollScan(req: Request): Promise<boolean> {
+async function parseRequestOptions(req: Request): Promise<{
+  forceBlogrollScan: boolean;
+  discoverUrl: string | null;
+}> {
   const url = new URL(req.url);
-  const q = url.searchParams.get('scanBlogrolls')?.toLowerCase();
-  if (q === 'true' || q === '1') return true;
+  const qScan = url.searchParams.get('scanBlogrolls')?.toLowerCase();
+  const qDiscover = url.searchParams.get('discoverUrl')?.trim() || null;
+
+  let forceBlogrollScan = qScan === 'true' || qScan === '1';
+  let discoverUrl = qDiscover;
 
   if (req.method === 'POST') {
     try {
       const body = await req.clone().json();
-      if (body && (body.scanBlogrolls === true || body.scan_blogrolls === true)) {
-        return true;
+      if (body) {
+        if (body.scanBlogrolls === true || body.scan_blogrolls === true) {
+          forceBlogrollScan = true;
+        }
+        if (typeof body.discoverUrl === 'string' && body.discoverUrl.trim()) {
+          discoverUrl = body.discoverUrl.trim();
+        }
       }
     } catch {
       // Optional JSON body
     }
   }
-  return false;
+  return { forceBlogrollScan, discoverUrl };
 }
 
 function shouldScanBlogroll(
@@ -108,7 +120,18 @@ Deno.serve(async (req: Request) => {
     const authError = await verifyDispatchAccess(req, supabase);
     if (authError) return authError;
 
-    const forceBlogrollScan = await resolveForceBlogrollScan(req);
+    const { forceBlogrollScan, discoverUrl } = await parseRequestOptions(req);
+
+    // Fast server-side RSS/Atom discovery mode (used by Safari Quick-Add & VIP Sources)
+    if (discoverUrl) {
+      const discovered = await discoverFeedFromUrl(discoverUrl);
+      return jsonResponse({
+        ok: true,
+        mode: 'discover',
+        durationMs: Date.now() - startedAt,
+        ...discovered,
+      });
+    }
 
     const { data: allSourcesData, error: sourcesError } = await supabase
       .from('dispatch_sources')

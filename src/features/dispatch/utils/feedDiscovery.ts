@@ -1,8 +1,12 @@
+import { createClient } from '@/lib/supabase/client';
+
 /**
- * Browser-safe URL normalization and best-effort RSS/Atom feed discovery for
- * Rock The Western World's static-exported `/dispatch` client.
- * Uses the `api.allorigins.win` proxy already allowlisted in `public/.htaccess`
- * and degrades gracefully to manual feed entry when a remote site blocks proxies.
+ * URL normalization and RSS/Atom feed discovery for Rock The Western World's
+ * `/dispatch` client.
+ * Prefers our own `dispatch-ingest` Supabase Edge Function (`{ discoverUrl }`)
+ * for fast, reliable server-side discovery with zero CORS proxy flakiness, and
+ * falls back gracefully to `api.allorigins.win` if the Edge Function hasn't
+ * been redeployed with `discoverUrl` support yet.
  */
 
 export function normalizeHttpUrl(raw: string): string | null {
@@ -151,6 +155,24 @@ export async function discoverFeedInBrowser(
   }
 
   const homeUrl = deriveSiteHomeUrl(normalizedInputUrl) || normalizedInputUrl;
+
+  // 1. Primary path: reliable server-side discovery via Supabase Edge Function (no CORS proxy timeouts)
+  try {
+    const supabase = createClient();
+    const { data, error } = await supabase.functions.invoke('dispatch-ingest', {
+      body: { discoverUrl: normalizedInputUrl },
+    });
+    if (!error && data && data.mode === 'discover') {
+      return {
+        feedUrl: typeof data.feedUrl === 'string' ? data.feedUrl : null,
+        siteTitle: typeof data.siteTitle === 'string' ? data.siteTitle : null,
+        siteUrl: typeof data.siteUrl === 'string' ? data.siteUrl : homeUrl,
+      };
+    }
+  } catch {
+    // Fall through to client-side proxy fallback if Edge Function isn't updated yet
+  }
+
   const isDeepPath = normalizedInputUrl !== homeUrl;
 
   const html = await fetchViaProxy(normalizedInputUrl);
