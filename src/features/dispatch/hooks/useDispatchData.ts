@@ -568,6 +568,50 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     [sources]
   );
 
+  const removeSource = useCallback(
+    async (
+      sourceId: string
+    ): Promise<DispatchActionResult<{ id: string; name: string }>> => {
+      const previousSource = sources.find((s) => s.id === sourceId);
+      const previousPosts = posts;
+
+      setSources((prev) => prev.filter((s) => s.id !== sourceId));
+      setPosts((prev) => prev.filter((p) => p.sourceId !== sourceId));
+
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_sources')
+          .delete()
+          .eq('id', sourceId);
+
+        if (error) {
+          if (previousSource) {
+            setSources((prev) => [...prev, previousSource]);
+            setPosts(previousPosts);
+          }
+          return { ok: false, error: error.message };
+        }
+
+        return {
+          ok: true,
+          data: { id: sourceId, name: previousSource?.name ?? 'Source' },
+        };
+      } catch (err) {
+        if (previousSource) {
+          setSources((prev) => [...prev, previousSource]);
+          setPosts(previousPosts);
+        }
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Failed to remove source.',
+        };
+      }
+    },
+    [sources, posts]
+  );
+
   const promoteCandidate = useCallback(
     async (
       candidate: DispatchRadarCandidateItem,
@@ -883,6 +927,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     updateSourceAlertMode,
     updateSourceType,
     toggleSourceActive,
+    removeSource,
     promoteCandidate,
     dismissCandidate,
     sendToStudioDraft,

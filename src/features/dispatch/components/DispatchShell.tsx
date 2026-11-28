@@ -90,6 +90,9 @@ interface DispatchShellProps {
     sourceId: string,
     isActive: boolean
   ) => Promise<DispatchActionResult<DispatchSource>>;
+  onRemoveSource: (
+    sourceId: string
+  ) => Promise<DispatchActionResult<{ id: string; name: string }>>;
   onPromoteCandidate: (
     candidate: DispatchRadarCandidateItem,
     manualFeedUrl?: string
@@ -157,6 +160,7 @@ export function DispatchShell({
   onUpdateAlertMode,
   onUpdateSourceType,
   onToggleSourceActive,
+  onRemoveSource,
   onPromoteCandidate,
   onDismissCandidate,
   onSendToStudioDraft,
@@ -1272,6 +1276,13 @@ export function DispatchShell({
                   onUpdateAlertMode={onUpdateAlertMode}
                   onUpdateSourceType={onUpdateSourceType}
                   onToggleActive={onToggleSourceActive}
+                  onRemoveSource={async (sourceId) => {
+                    const res = await onRemoveSource(sourceId);
+                    if (res.ok && selectedSourceId === sourceId) {
+                      setSelectedSourceId('all');
+                    }
+                    return res;
+                  }}
                 />
               )}
 

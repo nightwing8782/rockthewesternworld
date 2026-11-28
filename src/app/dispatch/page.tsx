@@ -45,6 +45,7 @@ export default function DispatchReaderPage() {
       onUpdateAlertMode={dispatch.updateSourceAlertMode}
       onUpdateSourceType={dispatch.updateSourceType}
       onToggleSourceActive={dispatch.toggleSourceActive}
+      onRemoveSource={dispatch.removeSource}
       onPromoteCandidate={dispatch.promoteCandidate}
       onDismissCandidate={dispatch.dismissCandidate}
       onSendToStudioDraft={dispatch.sendToStudioDraft}

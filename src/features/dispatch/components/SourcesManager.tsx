@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Scissors,
   Smartphone,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
@@ -91,6 +92,9 @@ interface SourcesManagerProps {
     sourceId: string,
     isActive: boolean
   ) => Promise<DispatchActionResult<DispatchSource>>;
+  onRemoveSource: (
+    sourceId: string
+  ) => Promise<DispatchActionResult<{ id: string; name: string }>>;
 }
 
 function formatLastFetched(
@@ -118,6 +122,7 @@ export function SourcesManager({
   onUpdateAlertMode,
   onUpdateSourceType,
   onToggleActive,
+  onRemoveSource,
 }: SourcesManagerProps) {
   const [siteUrl, setSiteUrl] = useState(() => quickAddUrl ?? '');
   const [alertMode, setAlertMode] = useState<DispatchAlertMode>('daily_digest');
@@ -137,6 +142,7 @@ export function SourcesManager({
   );
   const [showSyncHint, setShowSyncHint] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [showQuickAddGuide, setShowQuickAddGuide] = useState(false);
   const [copiedKey, setCopiedKey] = useState<CopyTargetKey | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -314,6 +320,22 @@ export function SourcesManager({
     if (!result.ok) {
       setFeedback({ type: 'error', message: result.error });
     }
+  };
+
+  const handleRemoveSource = async (sourceId: string) => {
+    setBusySourceId(sourceId);
+    setFeedback(null);
+    const result = await onRemoveSource(sourceId);
+    setBusySourceId(null);
+    setConfirmRemoveId(null);
+    if (!result.ok) {
+      setFeedback({ type: 'error', message: result.error });
+      return;
+    }
+    setFeedback({
+      type: 'success',
+      message: `Unsubscribed from "${result.data.name}" and cleared its posts.`,
+    });
   };
 
   return (
@@ -947,6 +969,11 @@ export function SourcesManager({
                         id={`source-active-${source.id}`}
                         type="button"
                         disabled={isBusy}
+                        title={
+                          source.is_active
+                            ? 'Pause syncing while keeping archived & starred posts'
+                            : 'Resume syncing this source'
+                        }
                         onClick={() =>
                           handleToggleActive(source.id, !source.is_active)
                         }
@@ -958,8 +985,61 @@ export function SourcesManager({
                       >
                         {source.is_active ? 'Active' : 'Resume'}
                       </button>
+
+                      <button
+                        id={`source-remove-${source.id}`}
+                        type="button"
+                        disabled={isBusy}
+                        aria-expanded={confirmRemoveId === source.id}
+                        title={`Unsubscribe and remove ${source.name}`}
+                        onClick={() =>
+                          setConfirmRemoveId((prev) =>
+                            prev === source.id ? null : source.id
+                          )
+                        }
+                        className={`inline-flex items-center gap-1 border px-2.5 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                          confirmRemoveId === source.id
+                            ? 'border-red-700 bg-red-50 text-red-800'
+                            : 'border-[#DDD5C7] bg-white text-[#78716C] hover:border-red-700 hover:text-red-800'
+                        }`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span className="sr-only sm:not-sr-only">Remove</span>
+                      </button>
                     </div>
                   </div>
+
+                  {confirmRemoveId === source.id && (
+                    <div className="mt-3 flex flex-col gap-2.5 border border-red-800/40 bg-red-50/80 px-4 py-3 text-xs font-serif text-red-950 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="leading-relaxed">
+                        Unsubscribe from <strong>{source.name}</strong> and
+                        delete its ingested posts?{' '}
+                        <span className="text-red-800/80">
+                          (Click <strong>Active</strong> to pause instead if you
+                          want to preserve starred posts.)
+                        </span>
+                      </p>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          id={`source-confirm-remove-${source.id}`}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRemoveSource(source.id)}
+                          className="border border-red-800 bg-red-800 px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-white hover:bg-red-900 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {isBusy ? 'Removing…' : 'Confirm Remove'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmRemoveId(null)}
+                          className="border border-[#DDD5C7] bg-white px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold text-[#44403C] hover:border-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </li>
               );
             })}
