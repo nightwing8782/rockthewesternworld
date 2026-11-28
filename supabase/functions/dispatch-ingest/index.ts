@@ -307,7 +307,7 @@ Deno.serve(async (req: Request) => {
               candidateMap.set(link.domain, {
                 domain: link.domain,
                 samplePostUrl: link.url,
-                sampleTitle: link.anchor_text || post.title,
+                sampleTitle: link.context || link.anchor_text || post.title,
                 foundViaSourceId: source.id,
                 mentionsInBatch: 1,
                 fromBlogrollOnly: false,

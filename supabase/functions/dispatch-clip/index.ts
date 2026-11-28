@@ -690,7 +690,7 @@ Deno.serve(async (req: Request) => {
             .update({
               mention_count: existing.mention_count + 1,
               sample_post_url: link.url,
-              sample_title: link.anchor_text || title,
+              sample_title: link.context || link.anchor_text || title,
               found_via_source_id: targetSource.id,
               last_seen_at: nowIso,
             })
@@ -699,7 +699,7 @@ Deno.serve(async (req: Request) => {
           toInsert.push({
             domain: link.domain,
             sample_post_url: link.url,
-            sample_title: link.anchor_text || title,
+            sample_title: link.context || link.anchor_text || title,
             found_via_source_id: targetSource.id,
             mention_count: 1,
             status: 'pending',

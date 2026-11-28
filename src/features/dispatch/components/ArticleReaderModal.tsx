@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Feather, Mail, Quote, Star, X } from 'lucide-react';
 import type { DispatchOutboundLink, DispatchReaderPost } from '@/types/dispatch';
 import { readBrowserSelection } from '../utils/studioDraft';
+import { deriveReadableUrlTitle } from '../utils/linkFormatting';
 
 interface ArticleReaderModalProps {
   post: DispatchReaderPost | null;
@@ -39,45 +40,12 @@ function deriveFallbackLinkLabel(link: DispatchOutboundLink): string {
   const anchorWordCount = anchor ? anchor.split(/\s+/).length : 0;
   if (anchorWordCount >= 4) return anchor;
 
-  try {
-    const parsed = new URL(link.url);
-    const segments = parsed.pathname
-      .split('/')
-      .map((s) => decodeURIComponent(s).trim())
-      .filter(Boolean);
-
-    for (let i = segments.length - 1; i >= 0; i -= 1) {
-      let seg = segments[i].replace(/\.(?:html?|php|aspx?|shtml)$/i, '').trim();
-      if (!seg || /^\d+$/.test(seg)) continue;
-      if (seg.startsWith('@')) return seg;
-      seg = seg
-        .replace(/-[a-f0-9]{7,}$/i, '')
-        .replace(/-\d{6,}$/i, '')
-        .replace(/-\d{4}-\d{2}-\d{2}$/i, '');
-      const words = seg.split(/[-_]+/).filter(Boolean);
-      if (words.length >= 3) {
-        return words
-          .map((w, idx) => {
-            const lower = w.toLowerCase();
-            if (
-              idx > 0 &&
-              /^(?:a|an|and|as|at|by|for|from|in|into|of|on|or|the|to|with)$/i.test(
-                lower
-              )
-            ) {
-              return lower;
-            }
-            return lower.charAt(0).toUpperCase() + lower.slice(1);
-          })
-          .join(' ')
-          .slice(0, 140);
-      }
+  const slugTitle = deriveReadableUrlTitle(link.url);
+  if (slugTitle) {
+    if (slugTitle.startsWith('@') && anchor) {
+      return `${slugTitle} (${anchor})`;
     }
-
-    const handle = segments.find((s) => s.startsWith('@'));
-    if (handle) return `${handle} (${anchor || link.domain})`;
-  } catch {
-    // Fall through to anchor/domain
+    return slugTitle;
   }
 
   return anchor || link.domain;

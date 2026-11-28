@@ -6,6 +6,7 @@ import type {
   DispatchSource,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
+import { formatRadarSampleLink } from '../utils/linkFormatting';
 
 interface DiscoveryRadarProps {
   candidates: DispatchRadarCandidateItem[];
@@ -187,6 +188,11 @@ export function DiscoveryRadar({
           {candidates.map((candidate) => {
             const isBusy = busyId === candidate.id;
             const showManualBox = manualFeedCandidateId === candidate.id;
+            const { headline, contextLine } = formatRadarSampleLink({
+              samplePostUrl: candidate.samplePostUrl,
+              sampleTitle: candidate.sampleTitle,
+              domain: candidate.domain,
+            });
 
             return (
               <li key={candidate.id} className="py-5">
@@ -212,9 +218,9 @@ export function DiscoveryRadar({
                         href={candidate.samplePostUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
+                        className="font-semibold text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
                       >
-                        {candidate.sampleTitle || candidate.samplePostUrl}
+                        {headline}
                       </a>
                       <span
                         aria-hidden="true"
@@ -223,6 +229,12 @@ export function DiscoveryRadar({
                         ↗
                       </span>
                     </p>
+
+                    {contextLine && (
+                      <p className="mt-1 text-xs font-serif italic leading-relaxed text-[#57534E]">
+                        {contextLine}
+                      </p>
+                    )}
 
                     <p className="mt-2 text-xs font-serif text-[#66615C]">
                       {candidate.foundViaSourceName ? (
