@@ -14,6 +14,8 @@ export interface DispatchOutboundLink {
   url: string;
   domain: string;
   anchor_text?: string | null;
+  context?: string | null;
+  slug_title?: string | null;
 }
 
 export interface ParsedFeedPost {
@@ -304,6 +306,127 @@ function normalizeCandidateHref(
   return { url: resolvedUrl.toString(), domain };
 }
 
+const SLUG_ACRONYMS = new Set([
+  'ai', 'us', 'usa', 'uk', 'eu', 'un', 'ceo', 'cfo', 'cto', 'gdp', 'gop',
+  'fbi', 'cia', 'nsa', 'doj', 'sec', 'ftc', 'fcc', 'fda', 'cdc', 'irs',
+  'nato', 'nasa', 'nyt', 'wsj', 'npr', 'bbc', 'cnn', 'cnbc', 'wired',
+  'chips', 'nvidia', 'intel', 'spacex', 'h20', 'h200',
+]);
+
+function deriveReadableSlugTitle(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    const segments = parsed.pathname
+      .split('/')
+      .map((s) => decodeURIComponent(s).trim())
+      .filter(Boolean);
+
+    if (segments.length === 0) return null;
+
+    // Pick the most descriptive slug segment (skipping dates, numeric IDs, and generic path prefixes)
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      let seg = segments[i]
+        .replace(/\.(?:html?|php|aspx?|shtml)$/i, '')
+        .trim();
+
+      if (!seg) continue;
+      if (/^\d{4}$/.test(seg) || /^\d{1,2}$/.test(seg) || /^\d+$/.test(seg)) {
+        continue;
+      }
+      if (/^(?:index|story|article|articles|news|post|posts|status|watch|p|s|opinion|politics|tech|business|world|us|china|topics|opa|pr)$/i.test(seg)) {
+        continue;
+      }
+      if (seg.startsWith('@')) {
+        return seg;
+      }
+
+      // Strip trailing opaque hash/ID suffix (e.g. "-c03f729c" or "-110528784" or "-6260d836")
+      seg = seg
+        .replace(/-[a-f0-9]{7,}$/i, '')
+        .replace(/-\d{6,}$/i, '')
+        .replace(/-\d{4}-\d{2}-\d{2}$/i, '')
+        .replace(/^\d{4}-\d{2}-\d{2}-/, '');
+
+      const words = seg.split(/[-_]+/).filter(Boolean);
+      if (words.length < 3) continue;
+
+      const titled = words
+        .map((w, idx) => {
+          const lower = w.toLowerCase();
+          if (SLUG_ACRONYMS.has(lower)) {
+            return lower === 'nvidia'
+              ? 'Nvidia'
+              : lower === 'intel'
+                ? 'Intel'
+                : lower === 'spacex'
+                  ? 'SpaceX'
+                  : lower === 'wired'
+                    ? 'WIRED'
+                    : lower.toUpperCase();
+          }
+          if (
+            idx > 0 &&
+            /^(?:a|an|and|as|at|by|for|from|in|into|of|on|or|the|to|with)$/i.test(
+              lower
+            )
+          ) {
+            return lower;
+          }
+          return lower.charAt(0).toUpperCase() + lower.slice(1);
+        })
+        .join(' ');
+
+      return titled.slice(0, 140);
+    }
+
+    // Social post fallback: keep @handle when present (e.g. truthsocial.com/@realDonaldTrump/posts/...)
+    const handleSeg = segments.find((s) => s.startsWith('@'));
+    if (handleSeg) return handleSeg;
+
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function extractLinkContextSentence(
+  blockText: string,
+  anchorText: string
+): string | null {
+  const cleanBlock = blockText.replace(/\s+/g, ' ').trim();
+  if (!cleanBlock || cleanBlock.length < 20) return null;
+
+  // Split into sentence-like chunks while avoiding splits inside common abbreviations
+  const sentences = cleanBlock
+    .split(/(?<=[.!?]["”’']?)\s+(?=[A-Z“"'(])/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  let chosen =
+    (anchorText
+      ? sentences.find((s) =>
+          s.toLowerCase().includes(anchorText.toLowerCase())
+        )
+      : undefined) || sentences[0] || cleanBlock;
+
+  if (chosen.length > 240) {
+    const idx = anchorText
+      ? chosen.toLowerCase().indexOf(anchorText.toLowerCase())
+      : -1;
+    if (idx >= 0) {
+      const start = Math.max(0, idx - 90);
+      const end = Math.min(chosen.length, idx + anchorText.length + 120);
+      const prefix = start > 0 ? '…' : '';
+      const suffix = end < chosen.length ? '…' : '';
+      chosen = `${prefix}${chosen.slice(start, end).trim()}${suffix}`;
+    } else {
+      chosen = `${chosen.slice(0, 235).trim()}…`;
+    }
+  }
+
+  return chosen;
+}
+
 export function extractOutboundLinks(
   html: string | null | undefined,
   sourceSiteUrl: string
@@ -326,10 +449,17 @@ export function extractOutboundLinks(
     seenUrls.add(normalized.url);
 
     const anchorText = $(el).text().replace(/\s+/g, ' ').trim();
+    const blockEl = $(el).closest('p, li, blockquote, figcaption, td');
+    const blockText = blockEl.length > 0 ? blockEl.text() : '';
+    const context = extractLinkContextSentence(blockText, anchorText);
+    const slugTitle = deriveReadableSlugTitle(normalized.url);
+
     links.push({
       url: normalized.url,
       domain: normalized.domain,
       anchor_text: anchorText ? anchorText.slice(0, 160) : null,
+      context,
+      slug_title: slugTitle,
     });
   });
 

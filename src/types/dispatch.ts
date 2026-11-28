@@ -22,6 +22,8 @@ export interface DispatchOutboundLink {
   url: string;
   domain: string;
   anchor_text?: string | null;
+  context?: string | null;
+  slug_title?: string | null;
 }
 
 /**

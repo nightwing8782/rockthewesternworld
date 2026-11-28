@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Feather, Quote, Star, X } from 'lucide-react';
-import type { DispatchReaderPost } from '@/types/dispatch';
+import type { DispatchOutboundLink, DispatchReaderPost } from '@/types/dispatch';
 import { readBrowserSelection } from '../utils/studioDraft';
 
 interface ArticleReaderModalProps {
@@ -27,6 +27,83 @@ function formatFullDate(isoDate: string): string {
     day: 'numeric',
     year: 'numeric',
   }).format(date);
+}
+
+function deriveFallbackLinkLabel(link: DispatchOutboundLink): string {
+  if (link.slug_title) return link.slug_title;
+
+  const anchor = link.anchor_text?.trim() ?? '';
+  const anchorWordCount = anchor ? anchor.split(/\s+/).length : 0;
+  if (anchorWordCount >= 4) return anchor;
+
+  try {
+    const parsed = new URL(link.url);
+    const segments = parsed.pathname
+      .split('/')
+      .map((s) => decodeURIComponent(s).trim())
+      .filter(Boolean);
+
+    for (let i = segments.length - 1; i >= 0; i -= 1) {
+      let seg = segments[i].replace(/\.(?:html?|php|aspx?|shtml)$/i, '').trim();
+      if (!seg || /^\d+$/.test(seg)) continue;
+      if (seg.startsWith('@')) return seg;
+      seg = seg
+        .replace(/-[a-f0-9]{7,}$/i, '')
+        .replace(/-\d{6,}$/i, '')
+        .replace(/-\d{4}-\d{2}-\d{2}$/i, '');
+      const words = seg.split(/[-_]+/).filter(Boolean);
+      if (words.length >= 3) {
+        return words
+          .map((w, idx) => {
+            const lower = w.toLowerCase();
+            if (
+              idx > 0 &&
+              /^(?:a|an|and|as|at|by|for|from|in|into|of|on|or|the|to|with)$/i.test(
+                lower
+              )
+            ) {
+              return lower;
+            }
+            return lower.charAt(0).toUpperCase() + lower.slice(1);
+          })
+          .join(' ')
+          .slice(0, 140);
+      }
+    }
+
+    const handle = segments.find((s) => s.startsWith('@'));
+    if (handle) return `${handle} (${anchor || link.domain})`;
+  } catch {
+    // Fall through to anchor/domain
+  }
+
+  return anchor || link.domain;
+}
+
+function renderContextWithHighlight(
+  context: string,
+  anchorText?: string | null
+) {
+  const needle = anchorText?.trim();
+  if (!needle || needle.length < 2) {
+    return <>“{context}”</>;
+  }
+  const idx = context.toLowerCase().indexOf(needle.toLowerCase());
+  if (idx < 0) {
+    return <>“{context}”</>;
+  }
+  const before = context.slice(0, idx);
+  const match = context.slice(idx, idx + needle.length);
+  const after = context.slice(idx + needle.length);
+  return (
+    <>
+      “{before}
+      <strong className="font-semibold not-italic text-[#1C1917]">
+        {match}
+      </strong>
+      {after}”
+    </>
+  );
 }
 
 export function ArticleReaderModal({
@@ -204,7 +281,7 @@ export function ArticleReaderModal({
           <div className="mt-8">
             {post.sanitizedHtml ? (
               <div
-                className="prose-broadsheet [&_img]:my-6 [&_img]:max-w-full [&_img]:h-auto [&_img]:border [&_img]:border-[#DDD5C7] [&_a]:text-[#1E40AF] [&_a]:underline [&_a]:underline-offset-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-5"
+                className="prose-broadsheet [&_img]:my-6 [&_img]:max-w-full [&_img]:h-auto [&_img]:border [&_img]:border-[#DDD5C7] [&_a]:text-[#1E40AF] [&_a]:underline [&_a]:underline-offset-2 [&_ul]:list-disc [&_ul]:pl-6 [&_ul]:mb-5 [&_ol]:list-decimal [&_ol]:pl-6 [&_ol]:mb-5 [&_.dispatch-related-box]:mt-10 [&_.dispatch-related-box]:border [&_.dispatch-related-box]:border-[#DDD5C7] [&_.dispatch-related-box]:border-t-2 [&_.dispatch-related-box]:border-t-[#1C1917] [&_.dispatch-related-box]:bg-[#F2ECE1]/60 [&_.dispatch-related-box]:p-5 [&_.dispatch-related-box_h3]:mt-0 [&_.dispatch-related-box_h3]:mb-3 [&_.dispatch-related-box_h3]:font-display [&_.dispatch-related-box_h3]:text-[11px] [&_.dispatch-related-box_h3]:font-bold [&_.dispatch-related-box_h3]:uppercase [&_.dispatch-related-box_h3]:tracking-[0.18em] [&_.dispatch-related-box_h3]:text-[#B45309] [&_.dispatch-related-box_ul]:mb-0 [&_.dispatch-related-box_ul]:space-y-2.5 [&_.dispatch-related-box_ul]:list-none [&_.dispatch-related-box_ul]:pl-0 [&_.dispatch-related-box_li]:border-l-2 [&_.dispatch-related-box_li]:border-[#B45309]/50 [&_.dispatch-related-box_li]:pl-3 [&_.dispatch-related-box_li]:text-[0.95rem] [&_.dispatch-related-box_li]:leading-snug"
                 dangerouslySetInnerHTML={{ __html: post.sanitizedHtml }}
               />
             ) : post.summary ? (
@@ -220,26 +297,48 @@ export function ArticleReaderModal({
           </div>
 
           {post.outboundLinks.length > 0 && (
-            <section className="mt-10 border-t border-[#DDD5C7] bg-[#F2ECE1]/70 p-5">
+            <section className="mt-10 border border-[#DDD5C7] border-t-2 border-t-[#1C1917] bg-[#F2ECE1]/70 p-5">
               <h3 className="text-[11px] font-display font-bold tracking-[0.18em] uppercase text-[#B45309]">
                 ◆ External Links Referenced
               </h3>
-              <ul className="mt-3 space-y-2">
-                {post.outboundLinks.map((link) => (
-                  <li key={link.url} className="text-sm font-serif text-[#292524]">
-                    <a
-                      href={link.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
+              <ul className="mt-4 divide-y divide-[#DDD5C7]/80">
+                {post.outboundLinks.map((link) => {
+                  const displayTitle = deriveFallbackLinkLabel(link);
+                  return (
+                    <li
+                      key={link.url}
+                      className="py-3 first:pt-0 last:pb-0 text-sm font-serif text-[#292524]"
                     >
-                      {link.anchor_text || link.domain}
-                    </a>
-                    <span className="ml-2 font-mono text-xs text-[#66615C]">
-                      ({link.domain})
-                    </span>
-                  </li>
-                ))}
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                        <a
+                          href={link.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-semibold text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
+                        >
+                          {displayTitle}
+                        </a>
+                        <span className="inline-flex items-center border border-[#DDD5C7] bg-[#FAF8F5] px-1.5 py-0.5 font-mono text-[10px] text-[#57534E]">
+                          {link.domain}
+                        </span>
+                      </div>
+                      {link.context ? (
+                        <p className="mt-1 text-xs font-serif italic leading-relaxed text-[#57534E]">
+                          {renderContextWithHighlight(
+                            link.context,
+                            link.anchor_text
+                          )}
+                        </p>
+                      ) : link.anchor_text &&
+                        link.anchor_text.toLowerCase() !==
+                          displayTitle.toLowerCase() ? (
+                        <p className="mt-0.5 text-xs font-serif italic text-[#66615C]">
+                          Linked as “{link.anchor_text}”
+                        </p>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             </section>
           )}
