@@ -126,6 +126,17 @@ function formatEditorialDate(isoDate: string): string {
   }).format(date);
 }
 
+function formatWireTimestamp(isoDate: string): string {
+  const date = new Date(isoDate);
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
 export function DispatchShell({
   posts,
   sources,
@@ -798,6 +809,168 @@ export function DispatchShell({
                           activeTab === 'feed' &&
                           readFilter === 'all' &&
                           post.isRead;
+                        const isSocial = post.sourceType === 'social';
+
+                        if (isSocial) {
+                          return (
+                            <li
+                              key={post.id}
+                              className={`py-4 first:pt-1 transition-opacity ${
+                                isDimmedRead
+                                  ? 'opacity-65 hover:opacity-100'
+                                  : 'opacity-100'
+                              }`}
+                            >
+                              <article className="border border-[#DDD5C7] border-l-[3px] border-l-[#1E40AF] bg-[#F2ECE1]/45 px-4 py-3.5 sm:px-5 sm:py-4">
+                                {/* Compact Wire Note Header */}
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                                    <a
+                                      href={post.sourceSiteUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-display font-bold tracking-[0.14em] uppercase text-[#1E40AF] hover:text-[#1C1917] hover:underline underline-offset-2"
+                                    >
+                                      {post.sourceName}
+                                    </a>
+                                    <span className="inline-flex items-center border border-[#DDD5C7] bg-[#FAF8F5] px-1.5 py-0.5 text-[9px] font-display font-bold tracking-[0.16em] uppercase text-[#57534E]">
+                                      Wire Note
+                                    </span>
+                                    <span className="text-[#DDD5C7]">◆</span>
+                                    <time
+                                      dateTime={post.publishedAt}
+                                      className="font-serif text-[#66615C]"
+                                    >
+                                      {formatWireTimestamp(post.publishedAt)}
+                                    </time>
+                                  </div>
+
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                      id={`read-post-${post.id}`}
+                                      type="button"
+                                      disabled={isUpdatingRead}
+                                      aria-pressed={post.isRead}
+                                      onClick={() =>
+                                        handleToggleRead(post.id, !post.isRead)
+                                      }
+                                      title={
+                                        post.isRead
+                                          ? 'Mark as unread'
+                                          : 'Mark as read'
+                                      }
+                                      className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                        post.isRead
+                                          ? 'border-[#DDD5C7] bg-[#FAF8F5] text-[#66615C] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                          : 'border-[#DDD5C7] bg-white text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                      }`}
+                                    >
+                                      {post.isRead ? (
+                                        <>
+                                          <Mail className="w-3 h-3" />
+                                          <span>Unread</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Check className="w-3 h-3" />
+                                          <span>Mark Read</span>
+                                        </>
+                                      )}
+                                    </button>
+
+                                    <button
+                                      id={`star-post-${post.id}`}
+                                      type="button"
+                                      disabled={isStarring}
+                                      aria-pressed={post.isStarred}
+                                      onClick={() =>
+                                        handleToggleStar(
+                                          post.id,
+                                          !post.isStarred
+                                        )
+                                      }
+                                      className={`inline-flex items-center gap-1 border px-2 py-0.5 text-[10px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                        post.isStarred
+                                          ? 'border-[#B45309] bg-[#FAF8F5] text-[#B45309]'
+                                          : 'border-[#DDD5C7] bg-white text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                      }`}
+                                    >
+                                      <Star
+                                        className="w-3 h-3"
+                                        fill={
+                                          post.isStarred
+                                            ? 'currentColor'
+                                            : 'none'
+                                        }
+                                      />
+                                      <span>
+                                        {post.isStarred ? 'Starred' : 'Star'}
+                                      </span>
+                                    </button>
+
+                                    <a
+                                      href={post.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      aria-label={`Open original social post from ${post.sourceName}`}
+                                      className="inline-flex items-center gap-1 border border-[#DDD5C7] bg-white px-2 py-0.5 text-[10px] font-display uppercase tracking-wider font-bold text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917] transition-colors"
+                                    >
+                                      <span>Post</span>
+                                      <ExternalLink className="w-3 h-3" />
+                                    </a>
+                                  </div>
+                                </div>
+
+                                {/* Full Social Post Body Inline (no redundant headline) */}
+                                <div className="mt-2.5">
+                                  {post.sanitizedHtml ? (
+                                    <div
+                                      className="font-reading text-[0.95rem] leading-[1.68] text-[#242120] break-words [&_p+p]:mt-2.5 [&_a]:text-[#1E40AF] [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:mt-2.5 [&_blockquote]:border-l-2 [&_blockquote]:border-[#B45309]/70 [&_blockquote]:pl-3 [&_blockquote]:italic [&_blockquote]:text-[#44403C] [&_img]:mt-3 [&_img]:max-h-72 [&_img]:w-auto [&_img]:border [&_img]:border-[#DDD5C7]"
+                                      dangerouslySetInnerHTML={{
+                                        __html: post.sanitizedHtml,
+                                      }}
+                                    />
+                                  ) : (
+                                    <p className="font-reading text-[0.95rem] leading-[1.68] text-[#242120] whitespace-pre-line">
+                                      {post.summary || post.title}
+                                    </p>
+                                  )}
+                                </div>
+
+                                {/* Sleek Wire Note Footer */}
+                                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#DDD5C7]/70 pt-2.5">
+                                  <button
+                                    id={`open-post-${post.id}`}
+                                    type="button"
+                                    onClick={() => handleOpenPost(post)}
+                                    className="text-[11px] font-display font-bold uppercase tracking-wider text-[#66615C] hover:text-[#1E40AF] transition-colors cursor-pointer"
+                                  >
+                                    {post.outboundLinks.length > 0
+                                      ? 'Inspect referenced links →'
+                                      : 'Open in viewer →'}
+                                  </button>
+
+                                  <button
+                                    id={`studio-draft-post-${post.id}`}
+                                    type="button"
+                                    disabled={isSendingDraft}
+                                    onMouseDown={(e) => e.preventDefault()}
+                                    onClick={() => handleSendToStudioDraft(post)}
+                                    title="Creates a Studio draft (quoting any highlighted text or post body), stars this note, and opens the editor"
+                                    className="inline-flex items-center gap-1.5 border border-[#1E40AF] bg-white px-2.5 py-0.5 text-[10px] font-display uppercase tracking-wider font-bold text-[#1E40AF] hover:bg-[#1E40AF] hover:text-[#FAF8F5] transition-colors cursor-pointer disabled:opacity-50"
+                                  >
+                                    <Feather className="w-3 h-3" />
+                                    <span>
+                                      {isSendingDraft
+                                        ? 'Opening Studio…'
+                                        : 'Quote to Studio'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </article>
+                            </li>
+                          );
+                        }
 
                         return (
                           <li
@@ -820,11 +993,6 @@ export function DispatchShell({
                                   >
                                     {post.sourceName}
                                   </a>
-                                  {post.sourceType === 'social' && (
-                                    <span className="inline-flex items-center border border-[#1E40AF]/40 bg-[#FAF8F5] px-1.5 py-0.5 text-[9px] font-display font-bold tracking-[0.16em] uppercase text-[#1E40AF]">
-                                      Social
-                                    </span>
-                                  )}
                                   <span className="text-[#DDD5C7]">◆</span>
                                   <time
                                     dateTime={post.publishedAt}
