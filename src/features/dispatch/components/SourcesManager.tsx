@@ -139,14 +139,45 @@ export function SourcesManager({
     key: 'bookmarklet' | 'shortcut',
     value: string
   ) => {
-    try {
-      await navigator.clipboard.writeText(value);
+    setFeedback(null);
+    let copied = false;
+
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(value);
+        copied = true;
+      } catch {
+        // Fall through to iPadOS/Safari execCommand fallback
+      }
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = value;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.top = '0';
+        ta.style.left = '-9999px';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, value.length);
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey(null), 2000);
-    } catch {
+    } else {
       setFeedback({
         type: 'error',
-        message: 'Clipboard access blocked — select and copy the text manually.',
+        message: 'Tap the text box below to select all, then tap Copy.',
       });
     }
   };
@@ -457,9 +488,15 @@ export function SourcesManager({
                   </li>
                 </ol>
                 <div className="pt-1">
-                  <code className="block truncate border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917]">
-                    {QUICK_ADD_PREFIX}
-                  </code>
+                  <input
+                    type="text"
+                    readOnly
+                    value={QUICK_ADD_PREFIX}
+                    aria-label="iPad Shortcut URL prefix"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="block w-full border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                  />
                   <button
                     type="button"
                     onClick={() => handleCopyText('shortcut', QUICK_ADD_PREFIX)}
@@ -495,9 +532,15 @@ export function SourcesManager({
                   Substack opens this page pre-filled and ready to subscribe.
                 </p>
                 <div className="pt-1">
-                  <code className="block overflow-x-auto whitespace-nowrap border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917]">
-                    {BOOKMARKLET_CODE}
-                  </code>
+                  <input
+                    type="text"
+                    readOnly
+                    value={BOOKMARKLET_CODE}
+                    aria-label="Safari Bookmarklet code"
+                    onFocus={(e) => e.currentTarget.select()}
+                    onClick={(e) => e.currentTarget.select()}
+                    className="block w-full border border-[#DDD5C7] bg-white px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                  />
                   <button
                     type="button"
                     onClick={() =>
