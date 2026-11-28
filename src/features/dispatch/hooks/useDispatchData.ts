@@ -1028,6 +1028,45 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
   const [discoveringWildcards, setDiscoveringWildcards] =
     useState<boolean>(false);
 
+  const extractFunctionInvokeError = async (
+    error: { message?: string; context?: unknown },
+    fallbackMessage: string
+  ): Promise<string> => {
+    const ctx = error?.context;
+    if (ctx && typeof ctx === 'object' && 'status' in ctx) {
+      const resp = ctx as Response;
+      const status = typeof resp.status === 'number' ? resp.status : 0;
+      try {
+        const cloned =
+          typeof resp.clone === 'function' ? resp.clone() : resp;
+        const text = await cloned.text();
+        if (text) {
+          try {
+            const parsed = JSON.parse(text) as {
+              error?: string;
+              message?: string;
+              msg?: string;
+            };
+            const detail = parsed.error || parsed.message || parsed.msg;
+            if (detail) {
+              return status ? `HTTP ${status}: ${detail}` : detail;
+            }
+          } catch {
+            return status
+              ? `HTTP ${status}: ${text.slice(0, 220)}`
+              : text.slice(0, 220);
+          }
+        }
+      } catch {
+        // Fall through to status / error.message
+      }
+      if (status) {
+        return `HTTP ${status}: ${error.message || fallbackMessage}`;
+      }
+    }
+    return error?.message || fallbackMessage;
+  };
+
   const runSemanticDiscovery = useCallback(async (): Promise<
     DispatchActionResult<SemanticDiscoverySummary>
   > => {
@@ -1041,30 +1080,54 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     setDiscoveringWildcards(true);
     try {
       const supabase = createClient();
-      const { data, error } = await supabase.functions.invoke(
-        'dispatch-semantic',
-        { body: {} }
-      );
 
-      if (error) {
-        return {
-          ok: false,
-          error:
-            error.message ||
-            'Could not reach the dispatch-semantic Supabase Edge Function.',
-        };
+      // Pass 1: Embed up to 10 starred/recent archive posts in its own worker CPU budget
+      const embedRes = await supabase.functions.invoke('dispatch-semantic', {
+        body: { mode: 'embed' },
+      });
+
+      if (embedRes.error) {
+        const detail = await extractFunctionInvokeError(
+          embedRes.error,
+          'Could not reach the dispatch-semantic Supabase Edge Function.'
+        );
+        return { ok: false, error: detail };
       }
 
-      if (data && data.ok === false && data.error) {
-        return { ok: false, error: String(data.error) };
+      if (embedRes.data && embedRes.data.ok === false && embedRes.data.error) {
+        return { ok: false, error: String(embedRes.data.error) };
+      }
+
+      const pass1Embedded = Number(embedRes.data?.postsEmbedded ?? 0);
+
+      // Pass 2: Score indie RSS directory candidates against taste profile in a fresh worker
+      const discoverRes = await supabase.functions.invoke('dispatch-semantic', {
+        body: { mode: 'discover' },
+      });
+
+      if (discoverRes.error) {
+        const detail = await extractFunctionInvokeError(
+          discoverRes.error,
+          'Could not score semantic wildcards via dispatch-semantic.'
+        );
+        return { ok: false, error: detail };
+      }
+
+      if (
+        discoverRes.data &&
+        discoverRes.data.ok === false &&
+        discoverRes.data.error
+      ) {
+        return { ok: false, error: String(discoverRes.data.error) };
       }
 
       await loadAll(true);
 
+      const data = discoverRes.data;
       return {
         ok: true,
         data: {
-          postsEmbedded: Number(data?.postsEmbedded ?? 0),
+          postsEmbedded: pass1Embedded + Number(data?.postsEmbedded ?? 0),
           tasteProfileSize: Number(data?.tasteProfileSize ?? 0),
           tasteSourceMode: String(data?.tasteSourceMode ?? 'starred'),
           directoriesScanned: Number(data?.directoriesScanned ?? 0),
