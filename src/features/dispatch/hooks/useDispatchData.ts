@@ -87,6 +87,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
           ? (post.outbound_links as DispatchOutboundLink[])
           : [],
         isStarred: Boolean(post.is_starred),
+        isRead: Boolean(post.is_read),
       };
     });
 
@@ -207,6 +208,91 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         return {
           ok: false,
           error: err instanceof Error ? err.message : 'Failed to update star.',
+        };
+      }
+    },
+    []
+  );
+
+  const toggleRead = useCallback(
+    async (
+      postId: string,
+      nextRead: boolean
+    ): Promise<DispatchActionResult<{ id: string; isRead: boolean }>> => {
+      setPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, isRead: nextRead } : p))
+      );
+
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_posts')
+          .update({ is_read: nextRead })
+          .eq('id', postId);
+
+        if (error) {
+          setPosts((prev) =>
+            prev.map((p) =>
+              p.id === postId ? { ...p, isRead: !nextRead } : p
+            )
+          );
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: { id: postId, isRead: nextRead } };
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) => (p.id === postId ? { ...p, isRead: !nextRead } : p))
+        );
+        return {
+          ok: false,
+          error:
+            err instanceof Error ? err.message : 'Failed to update read state.',
+        };
+      }
+    },
+    []
+  );
+
+  const markManyRead = useCallback(
+    async (
+      postIds: string[]
+    ): Promise<DispatchActionResult<{ count: number }>> => {
+      const uniqueIds = Array.from(new Set(postIds)).filter(Boolean);
+      if (uniqueIds.length === 0) {
+        return { ok: true, data: { count: 0 } };
+      }
+
+      const idSet = new Set(uniqueIds);
+      setPosts((prev) =>
+        prev.map((p) => (idSet.has(p.id) ? { ...p, isRead: true } : p))
+      );
+
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_posts')
+          .update({ is_read: true })
+          .in('id', uniqueIds);
+
+        if (error) {
+          setPosts((prev) =>
+            prev.map((p) => (idSet.has(p.id) ? { ...p, isRead: false } : p))
+          );
+          return { ok: false, error: error.message };
+        }
+
+        return { ok: true, data: { count: uniqueIds.length } };
+      } catch (err) {
+        setPosts((prev) =>
+          prev.map((p) => (idSet.has(p.id) ? { ...p, isRead: false } : p))
+        );
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to mark dispatches as read.',
         };
       }
     },
@@ -713,6 +799,8 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     syncFeedsNow,
     clipArticle,
     toggleStar,
+    toggleRead,
+    markManyRead,
     addSource,
     updateSourceAlertMode,
     toggleSourceActive,

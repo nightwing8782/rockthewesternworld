@@ -5,9 +5,12 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Check,
+  CheckCheck,
   ExternalLink,
   Feather,
   Lock,
+  Mail,
   RefreshCw,
   Scissors,
   Star,
@@ -60,6 +63,13 @@ interface DispatchShellProps {
     postId: string,
     nextStarred: boolean
   ) => Promise<DispatchActionResult<{ id: string; isStarred: boolean }>>;
+  onToggleRead: (
+    postId: string,
+    nextRead: boolean
+  ) => Promise<DispatchActionResult<{ id: string; isRead: boolean }>>;
+  onMarkManyRead: (
+    postIds: string[]
+  ) => Promise<DispatchActionResult<{ count: number }>>;
   onAddSource: (input: {
     siteUrl: string;
     alertMode: DispatchAlertMode;
@@ -124,6 +134,8 @@ export function DispatchShell({
   onClipArticle,
   onSignOut,
   onToggleStar,
+  onToggleRead,
+  onMarkManyRead,
   onAddSource,
   onUpdateAlertMode,
   onToggleSourceActive,
@@ -153,9 +165,12 @@ export function DispatchShell({
     );
     return hasAddUrl ? 'sources' : 'feed';
   });
+  const [readFilter, setReadFilter] = useState<'unread' | 'all'>('unread');
   const [selectedSourceId, setSelectedSourceId] = useState<string>('all');
   const [activePostId, setActivePostId] = useState<string | null>(null);
   const [pendingStarIds, setPendingStarIds] = useState<Set<string>>(new Set());
+  const [pendingReadIds, setPendingReadIds] = useState<Set<string>>(new Set());
+  const [markingAllRead, setMarkingAllRead] = useState<boolean>(false);
   const [sendingDraftIds, setSendingDraftIds] = useState<Set<string>>(new Set());
   const [statusNotice, setStatusNotice] = useState<{
     type: 'info' | 'error';
@@ -259,11 +274,16 @@ export function DispatchShell({
     let list = posts;
     if (activeTab === 'starred') {
       list = list.filter((p) => p.isStarred);
-    } else if (activeTab === 'feed' && selectedSourceId !== 'all') {
-      list = list.filter((p) => p.sourceId === selectedSourceId);
+    } else if (activeTab === 'feed') {
+      if (selectedSourceId !== 'all') {
+        list = list.filter((p) => p.sourceId === selectedSourceId);
+      }
+      if (readFilter === 'unread') {
+        list = list.filter((p) => !p.isRead);
+      }
     }
     return list;
-  }, [posts, activeTab, selectedSourceId]);
+  }, [posts, activeTab, selectedSourceId, readFilter]);
 
   const handleSyncFeedsNow = async () => {
     setStatusNotice(null);
@@ -304,6 +324,49 @@ export function DispatchShell({
       setStatusNotice({
         type: 'error',
         message: `Could not update star: ${result.error}`,
+      });
+    }
+  };
+
+  const handleToggleRead = async (postId: string, nextRead: boolean) => {
+    setPendingReadIds((prev) => new Set(prev).add(postId));
+
+    const result = await onToggleRead(postId, nextRead);
+
+    setPendingReadIds((prev) => {
+      const next = new Set(prev);
+      next.delete(postId);
+      return next;
+    });
+
+    if (!result.ok) {
+      setStatusNotice({
+        type: 'error',
+        message: `Could not update read state: ${result.error}`,
+      });
+    }
+  };
+
+  const handleOpenPost = (post: DispatchReaderPost) => {
+    setActivePostId(post.id);
+    if (!post.isRead) {
+      void handleToggleRead(post.id, true);
+    }
+  };
+
+  const handleMarkVisibleRead = async () => {
+    const unreadIds = visiblePosts.filter((p) => !p.isRead).map((p) => p.id);
+    if (unreadIds.length === 0) return;
+
+    setMarkingAllRead(true);
+    setStatusNotice(null);
+    const result = await onMarkManyRead(unreadIds);
+    setMarkingAllRead(false);
+
+    if (!result.ok) {
+      setStatusNotice({
+        type: 'error',
+        message: `Could not mark dispatches as read: ${result.error}`,
       });
     }
   };
@@ -525,36 +588,88 @@ export function DispatchShell({
                       : 'Chronological dispatch feed'
                   }
                 >
-                  {/* Quiet writer filter on Dispatch Feed */}
-                  {activeTab === 'feed' && sources.length > 1 && (
-                    <div className="mb-6 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-[#DDD5C7] pb-3 text-xs font-serif">
-                      <button
-                        id="filter-source-all"
-                        type="button"
-                        onClick={() => setSelectedSourceId('all')}
-                        className={`cursor-pointer transition-colors ${
-                          selectedSourceId === 'all'
-                            ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
-                            : 'text-[#66615C] hover:text-[#1C1917]'
-                        }`}
-                      >
-                        All Writers
-                      </button>
-                      {sources.map((src) => (
-                        <button
-                          key={src.id}
-                          id={`filter-source-${src.id}`}
-                          type="button"
-                          onClick={() => setSelectedSourceId(src.id)}
-                          className={`cursor-pointer transition-colors ${
-                            selectedSourceId === src.id
-                              ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
-                              : 'text-[#66615C] hover:text-[#1C1917]'
-                          }`}
+                  {/* Quiet Unread / All bar & writer filter on Dispatch Feed (zero unread-count badges) */}
+                  {activeTab === 'feed' && (
+                    <div className="mb-6 space-y-3 border-b border-[#DDD5C7] pb-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div
+                          role="group"
+                          aria-label="Filter dispatches by read status"
+                          className="inline-flex border border-[#1C1917] bg-white"
                         >
-                          {src.name}
-                        </button>
-                      ))}
+                          <button
+                            id="filter-read-unread"
+                            type="button"
+                            onClick={() => setReadFilter('unread')}
+                            className={`px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                              readFilter === 'unread'
+                                ? 'bg-[#1C1917] text-[#FAF8F5]'
+                                : 'text-[#57534E] hover:text-[#1C1917]'
+                            }`}
+                          >
+                            Unread
+                          </button>
+                          <button
+                            id="filter-read-all"
+                            type="button"
+                            onClick={() => setReadFilter('all')}
+                            className={`border-l border-[#1C1917] px-3 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+                              readFilter === 'all'
+                                ? 'bg-[#1C1917] text-[#FAF8F5]'
+                                : 'text-[#57534E] hover:text-[#1C1917]'
+                            }`}
+                          >
+                            All
+                          </button>
+                        </div>
+
+                        {readFilter === 'unread' && visiblePosts.length > 0 && (
+                          <button
+                            id="mark-visible-read-btn"
+                            type="button"
+                            disabled={markingAllRead}
+                            onClick={handleMarkVisibleRead}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#66615C] hover:text-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <CheckCheck className="w-3.5 h-3.5 text-[#B45309]" />
+                            <span>
+                              {markingAllRead ? 'Marking…' : 'Mark all read'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+
+                      {sources.length > 1 && (
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-serif">
+                          <button
+                            id="filter-source-all"
+                            type="button"
+                            onClick={() => setSelectedSourceId('all')}
+                            className={`cursor-pointer transition-colors ${
+                              selectedSourceId === 'all'
+                                ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
+                                : 'text-[#66615C] hover:text-[#1C1917]'
+                            }`}
+                          >
+                            All Writers
+                          </button>
+                          {sources.map((src) => (
+                            <button
+                              key={src.id}
+                              id={`filter-source-${src.id}`}
+                              type="button"
+                              onClick={() => setSelectedSourceId(src.id)}
+                              className={`cursor-pointer transition-colors ${
+                                selectedSourceId === src.id
+                                  ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
+                                  : 'text-[#66615C] hover:text-[#1C1917]'
+                              }`}
+                            >
+                              {src.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -563,22 +678,49 @@ export function DispatchShell({
                       <p className="font-display text-lg font-bold uppercase tracking-wider text-[#1C1917]">
                         {activeTab === 'starred'
                           ? 'No starred articles yet'
-                          : 'No dispatches ingested yet'}
+                          : readFilter === 'unread' && posts.length > 0
+                            ? 'All caught up'
+                            : 'No dispatches ingested yet'}
                       </p>
                       <p className="mx-auto mt-2 max-w-md text-sm font-serif text-[#57534E]">
                         {activeTab === 'starred'
                           ? 'Star any post from your Dispatch Feed to preserve it in your permanent reading archive.'
-                          : 'Click "Sync Feeds Now" above to invoke the dispatch-ingest Supabase Edge Function and pull the latest posts from your VIP writers.'}
+                          : readFilter === 'unread' && posts.length > 0
+                            ? 'Everything on your reading wire has been read. Switch to All to revisit earlier dispatches.'
+                            : 'Click "Sync Feeds Now" above to invoke the dispatch-ingest Supabase Edge Function and pull the latest posts from your VIP writers.'}
                       </p>
+                      {activeTab === 'feed' &&
+                        readFilter === 'unread' &&
+                        posts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setReadFilter('all')}
+                            className="mt-5 border border-[#1C1917] bg-white px-4 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F5] transition-colors cursor-pointer"
+                          >
+                            View all dispatches
+                          </button>
+                        )}
                     </div>
                   ) : (
                     <ol className="divide-y divide-[#DDD5C7] border-b border-[#DDD5C7]">
                       {visiblePosts.map((post) => {
                         const isStarring = pendingStarIds.has(post.id);
+                        const isUpdatingRead = pendingReadIds.has(post.id);
                         const isSendingDraft = sendingDraftIds.has(post.id);
+                        const isDimmedRead =
+                          activeTab === 'feed' &&
+                          readFilter === 'all' &&
+                          post.isRead;
 
                         return (
-                          <li key={post.id} className="py-7 first:pt-2">
+                          <li
+                            key={post.id}
+                            className={`py-7 first:pt-2 transition-opacity ${
+                              isDimmedRead
+                                ? 'opacity-65 hover:opacity-100'
+                                : 'opacity-100'
+                            }`}
+                          >
                             <article>
                               {/* Source, Date & Quick Actions */}
                               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -608,7 +750,39 @@ export function DispatchShell({
                                   )}
                                 </div>
 
-                                <div className="flex items-center gap-2">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <button
+                                    id={`read-post-${post.id}`}
+                                    type="button"
+                                    disabled={isUpdatingRead}
+                                    aria-pressed={post.isRead}
+                                    onClick={() =>
+                                      handleToggleRead(post.id, !post.isRead)
+                                    }
+                                    title={
+                                      post.isRead
+                                        ? 'Mark as unread'
+                                        : 'Mark as read'
+                                    }
+                                    className={`inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                                      post.isRead
+                                        ? 'border-[#DDD5C7] bg-[#F2ECE1]/60 text-[#66615C] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                        : 'border-[#DDD5C7] bg-white text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917]'
+                                    }`}
+                                  >
+                                    {post.isRead ? (
+                                      <>
+                                        <Mail className="w-3 h-3" />
+                                        <span>Unread</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Check className="w-3 h-3" />
+                                        <span>Mark Read</span>
+                                      </>
+                                    )}
+                                  </button>
+
                                   <button
                                     id={`star-post-${post.id}`}
                                     type="button"
@@ -652,7 +826,7 @@ export function DispatchShell({
                                 <button
                                   id={`open-post-${post.id}`}
                                   type="button"
-                                  onClick={() => setActivePostId(post.id)}
+                                  onClick={() => handleOpenPost(post)}
                                   className="text-left hover:text-[#1E40AF] transition-colors cursor-pointer"
                                 >
                                   {post.title}
@@ -670,7 +844,7 @@ export function DispatchShell({
                               <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
                                 <button
                                   type="button"
-                                  onClick={() => setActivePostId(post.id)}
+                                  onClick={() => handleOpenPost(post)}
                                   className="text-xs font-display font-bold uppercase tracking-wider text-[#1C1917] underline decoration-[#B45309] underline-offset-4 hover:text-[#1E40AF] transition-colors cursor-pointer"
                                 >
                                   Read in viewer →
@@ -738,10 +912,15 @@ export function DispatchShell({
         isPendingStar={
           activePost ? pendingStarIds.has(activePost.id) : false
         }
+        isRead={activePost?.isRead ?? false}
+        isPendingRead={
+          activePost ? pendingReadIds.has(activePost.id) : false
+        }
         isSendingDraft={
           activePost ? sendingDraftIds.has(activePost.id) : false
         }
         onToggleStar={handleToggleStar}
+        onToggleRead={handleToggleRead}
         onSendToStudioDraft={handleSendToStudioDraft}
         onClose={() => setActivePostId(null)}
       />

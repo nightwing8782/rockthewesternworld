@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { ExternalLink, Feather, Quote, Star, X } from 'lucide-react';
+import { Check, ExternalLink, Feather, Mail, Quote, Star, X } from 'lucide-react';
 import type { DispatchOutboundLink, DispatchReaderPost } from '@/types/dispatch';
 import { readBrowserSelection } from '../utils/studioDraft';
 
@@ -9,8 +9,11 @@ interface ArticleReaderModalProps {
   post: DispatchReaderPost | null;
   isStarred: boolean;
   isPendingStar: boolean;
+  isRead: boolean;
+  isPendingRead: boolean;
   isSendingDraft: boolean;
   onToggleStar: (postId: string, nextStarred: boolean) => void;
+  onToggleRead: (postId: string, nextRead: boolean) => void;
   onSendToStudioDraft: (
     post: DispatchReaderPost,
     selectedQuote?: string | null
@@ -110,8 +113,11 @@ export function ArticleReaderModal({
   post,
   isStarred,
   isPendingStar,
+  isRead,
+  isPendingRead,
   isSendingDraft,
   onToggleStar,
+  onToggleRead,
   onSendToStudioDraft,
   onClose,
 }: ArticleReaderModalProps) {
@@ -180,6 +186,36 @@ export function ArticleReaderModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              id="reader-modal-read-btn"
+              type="button"
+              disabled={isPendingRead}
+              aria-pressed={isRead}
+              onClick={() => onToggleRead(post.id, !isRead)}
+              title={
+                isRead
+                  ? 'Keep this article in your Unread queue'
+                  : 'Mark this article as read'
+              }
+              className={`inline-flex items-center gap-1.5 border px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                isRead
+                  ? 'border-[#DDD5C7] bg-white text-[#57534E] hover:border-[#1C1917] hover:text-[#1C1917]'
+                  : 'border-[#1C1917] bg-[#F2ECE1] text-[#1C1917] hover:bg-[#1C1917] hover:text-[#FAF8F5]'
+              }`}
+            >
+              {isRead ? (
+                <>
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Mark Unread</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Mark Read</span>
+                </>
+              )}
+            </button>
+
             <button
               id="reader-modal-star-btn"
               type="button"

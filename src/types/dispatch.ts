@@ -87,6 +87,7 @@ export interface DispatchPost {
   outbound_links: DispatchOutboundLink[];
   is_emailed: boolean;
   is_starred: boolean;
+  is_read?: boolean;
   created_at: string;
 }
 
@@ -103,6 +104,7 @@ export interface DispatchPostInsert {
   outbound_links?: DispatchOutboundLink[];
   is_emailed?: boolean;
   is_starred?: boolean;
+  is_read?: boolean;
   created_at?: string;
 }
 
@@ -119,6 +121,7 @@ export interface DispatchPostUpdate {
   outbound_links?: DispatchOutboundLink[];
   is_emailed?: boolean;
   is_starred?: boolean;
+  is_read?: boolean;
   created_at?: string;
 }
 
@@ -177,6 +180,7 @@ export interface DispatchReaderPost {
   sanitizedHtml: string | null;
   outboundLinks: DispatchOutboundLink[];
   isStarred: boolean;
+  isRead: boolean;
 }
 
 export interface DispatchRadarCandidateItem {

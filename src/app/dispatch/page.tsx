@@ -39,6 +39,8 @@ export default function DispatchReaderPage() {
       onClipArticle={dispatch.clipArticle}
       onSignOut={signOut}
       onToggleStar={dispatch.toggleStar}
+      onToggleRead={dispatch.toggleRead}
+      onMarkManyRead={dispatch.markManyRead}
       onAddSource={dispatch.addSource}
       onUpdateAlertMode={dispatch.updateSourceAlertMode}
       onToggleSourceActive={dispatch.toggleSourceActive}
