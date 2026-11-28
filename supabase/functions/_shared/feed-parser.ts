@@ -878,11 +878,369 @@ function generateCleanSocialTitle(
   return `${(lastSpace > 45 ? truncated.slice(0, lastSpace) : truncated).trim()}…`;
 }
 
+function escapeHtmlInline(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function extractBlueskyActor(
+  feedUrl: string,
+  sourceSiteUrl: string
+): string | null {
+  for (const candidate of [feedUrl, sourceSiteUrl]) {
+    try {
+      const parsed = new URL(candidate);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      if (host === 'bsky.app' && segments[0] === 'profile' && segments[1]) {
+        return segments[1];
+      }
+    } catch {
+      // Ignore invalid URL
+    }
+  }
+  return null;
+}
+
+function atUriToBskyWebUrl(uri: string | undefined, handle: string | undefined): string | null {
+  if (!uri || !handle) return null;
+  const parts = uri.split('/');
+  const rkey = parts[parts.length - 1];
+  if (!rkey) return null;
+  return `https://bsky.app/profile/${encodeURIComponent(handle)}/post/${encodeURIComponent(rkey)}`;
+}
+
+interface BskyFacet {
+  index?: { byteStart?: number; byteEnd?: number };
+  features?: Array<{ $type?: string; uri?: string; did?: string; tag?: string }>;
+}
+
+function renderBlueskyRichTextHtml(
+  text: string,
+  facets?: BskyFacet[]
+): string {
+  if (!text) return '';
+  if (!Array.isArray(facets) || facets.length === 0) {
+    return escapeHtmlInline(text).replace(/\r?\n/g, '<br />');
+  }
+
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  const bytes = encoder.encode(text);
+
+  const validFacets = facets
+    .filter(
+      (f) =>
+        typeof f.index?.byteStart === 'number' &&
+        typeof f.index?.byteEnd === 'number' &&
+        f.index.byteStart >= 0 &&
+        f.index.byteEnd > f.index.byteStart &&
+        f.index.byteEnd <= bytes.length
+    )
+    .sort((a, b) => (a.index!.byteStart ?? 0) - (b.index!.byteStart ?? 0));
+
+  let cursor = 0;
+  let html = '';
+
+  for (const facet of validFacets) {
+    const start = facet.index!.byteStart!;
+    const end = facet.index!.byteEnd!;
+    if (start < cursor) continue;
+
+    if (start > cursor) {
+      html += escapeHtmlInline(decoder.decode(bytes.slice(cursor, start)));
+    }
+
+    const segmentText = decoder.decode(bytes.slice(start, end));
+    const linkFeature = facet.features?.find(
+      (feat) =>
+        feat.$type === 'app.bsky.richtext.facet#link' &&
+        typeof feat.uri === 'string'
+    );
+    const mentionFeature = facet.features?.find(
+      (feat) => feat.$type === 'app.bsky.richtext.facet#mention'
+    );
+
+    if (linkFeature?.uri && /^https?:\/\//i.test(linkFeature.uri)) {
+      html += `<a href="${escapeHtmlInline(linkFeature.uri)}" target="_blank" rel="noopener noreferrer">${escapeHtmlInline(segmentText)}</a>`;
+    } else if (mentionFeature && segmentText.startsWith('@')) {
+      const handle = segmentText.slice(1);
+      html += `<a href="https://bsky.app/profile/${escapeHtmlInline(handle)}" target="_blank" rel="noopener noreferrer">${escapeHtmlInline(segmentText)}</a>`;
+    } else {
+      html += escapeHtmlInline(segmentText);
+    }
+
+    cursor = end;
+  }
+
+  if (cursor < bytes.length) {
+    html += escapeHtmlInline(decoder.decode(bytes.slice(cursor)));
+  }
+
+  return html.replace(/\r?\n/g, '<br />');
+}
+
+interface BskyEmbedView {
+  $type?: string;
+  images?: Array<{ fullsize?: string; thumb?: string; alt?: string }>;
+  external?: { uri?: string; title?: string; description?: string; thumb?: string };
+  thumbnail?: string;
+  alt?: string;
+  media?: BskyEmbedView;
+  record?: {
+    $type?: string;
+    uri?: string;
+    author?: { displayName?: string; handle?: string };
+    value?: { text?: string; facets?: BskyFacet[] };
+    embeds?: BskyEmbedView[];
+    record?: {
+      $type?: string;
+      uri?: string;
+      author?: { displayName?: string; handle?: string };
+      value?: { text?: string; facets?: BskyFacet[] };
+      embeds?: BskyEmbedView[];
+    };
+  };
+}
+
+function renderBlueskyEmbedHtml(
+  embed: BskyEmbedView | undefined,
+  postWebUrl: string,
+  depth = 0
+): { html: string; summarySuffix: string } {
+  if (!embed || !embed.$type || depth > 1) {
+    return { html: '', summarySuffix: '' };
+  }
+
+  const parts: string[] = [];
+  const summaryBits: string[] = [];
+
+  // 1. Images
+  if (
+    embed.$type === 'app.bsky.embed.images#view' &&
+    Array.isArray(embed.images)
+  ) {
+    for (const img of embed.images.slice(0, 4)) {
+      const src = img.fullsize || img.thumb;
+      if (!src || !/^https?:\/\//i.test(src)) continue;
+      const alt = img.alt?.trim() || 'Bluesky image attachment';
+      parts.push(
+        `<p><img src="${escapeHtmlInline(src)}" alt="${escapeHtmlInline(alt)}" loading="lazy" /></p>`
+      );
+    }
+  }
+
+  // 2. External link card
+  if (
+    embed.$type === 'app.bsky.embed.external#view' &&
+    embed.external?.uri &&
+    /^https?:\/\//i.test(embed.external.uri)
+  ) {
+    const ext = embed.external;
+    const extDomain = normalizeDomain(ext.uri!) || '';
+    const cardTitle = ext.title?.trim() || ext.uri!;
+    const cardDesc = ext.description?.trim() || '';
+    parts.push(
+      `<blockquote><p><strong><a href="${escapeHtmlInline(ext.uri!)}" target="_blank" rel="noopener noreferrer">${escapeHtmlInline(cardTitle)}</a></strong>${extDomain ? ` <small>(${escapeHtmlInline(extDomain)})</small>` : ''}</p>${cardDesc ? `<p>${escapeHtmlInline(cardDesc.slice(0, 220))}</p>` : ''}</blockquote>`
+    );
+    summaryBits.push(`${cardTitle}${extDomain ? ` (${extDomain})` : ''}`);
+  }
+
+  // 3. Video preview
+  if (embed.$type === 'app.bsky.embed.video#view') {
+    const thumbHtml =
+      embed.thumbnail && /^https?:\/\//i.test(embed.thumbnail)
+        ? `<img src="${escapeHtmlInline(embed.thumbnail)}" alt="${escapeHtmlInline(embed.alt?.trim() || 'Bluesky video preview')}" loading="lazy" /><br />`
+        : '';
+    parts.push(
+      `<p>${thumbHtml}<a href="${escapeHtmlInline(postWebUrl)}" target="_blank" rel="noopener noreferrer">Watch video on Bluesky →</a></p>`
+    );
+  }
+
+  // 4. Quote post (standalone or paired with media)
+  if (
+    embed.$type === 'app.bsky.embed.record#view' ||
+    embed.$type === 'app.bsky.embed.recordWithMedia#view'
+  ) {
+    if (embed.media) {
+      const mediaRendered = renderBlueskyEmbedHtml(
+        embed.media,
+        postWebUrl,
+        depth + 1
+      );
+      if (mediaRendered.html) parts.push(mediaRendered.html);
+      if (mediaRendered.summarySuffix) {
+        summaryBits.push(mediaRendered.summarySuffix);
+      }
+    }
+
+    const quoted =
+      embed.$type === 'app.bsky.embed.recordWithMedia#view'
+        ? embed.record?.record
+        : embed.record;
+
+    if (quoted?.$type === 'app.bsky.embed.record#viewRecord') {
+      const qHandle = quoted.author?.handle?.trim() || '';
+      const qName = quoted.author?.displayName?.trim() || (qHandle ? `@${qHandle}` : 'Quoted post');
+      const qUrl = atUriToBskyWebUrl(quoted.uri, qHandle);
+      const qText = quoted.value?.text?.trim() || '';
+      const qRichHtml = qText
+        ? renderBlueskyRichTextHtml(qText, quoted.value?.facets)
+        : '';
+      const headerHtml = qUrl
+        ? `<strong><a href="${escapeHtmlInline(qUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtmlInline(qName)}</a></strong>${qHandle && qName !== `@${qHandle}` ? ` (@${escapeHtmlInline(qHandle)})` : ''}`
+        : `<strong>${escapeHtmlInline(qName)}</strong>`;
+
+      let nestedHtml = '';
+      if (Array.isArray(quoted.embeds) && quoted.embeds[0]) {
+        const nested = renderBlueskyEmbedHtml(
+          quoted.embeds[0],
+          qUrl || postWebUrl,
+          depth + 1
+        );
+        nestedHtml = nested.html;
+      }
+
+      parts.push(
+        `<blockquote><p>${headerHtml}</p>${qRichHtml ? `<p>${qRichHtml}</p>` : ''}${nestedHtml}</blockquote>`
+      );
+      if (qText) {
+        summaryBits.push(`Quoting ${qName}: “${qText.slice(0, 140)}”`);
+      }
+    }
+  }
+
+  return {
+    html: parts.join('\n'),
+    summarySuffix: summaryBits.join(' — '),
+  };
+}
+
+async function fetchBlueskyAuthorFeed(
+  actor: string,
+  sourceSiteUrl: string
+): Promise<ParsedFeedResult | null> {
+  const apiUrl = `https://public.api.bsky.app/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(actor)}&filter=posts_no_replies&limit=25`;
+
+  const response = await fetch(apiUrl, {
+    method: 'GET',
+    headers: {
+      'User-Agent': USER_AGENT,
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+
+  if (!response.ok) {
+    return null;
+  }
+
+  type BskyFeedItem = {
+    reason?: { $type?: string };
+    post?: {
+      uri?: string;
+      indexedAt?: string;
+      author?: { displayName?: string; handle?: string };
+      record?: {
+        text?: string;
+        createdAt?: string;
+        facets?: BskyFacet[];
+        reply?: unknown;
+      };
+      embed?: BskyEmbedView;
+    };
+  };
+
+  const json = (await response.json()) as { feed?: BskyFeedItem[] };
+  if (!Array.isArray(json.feed)) {
+    return null;
+  }
+
+  const posts: ParsedFeedPost[] = [];
+  let feedTitle: string | null = null;
+
+  for (const entry of json.feed) {
+    // Skip reposts and replies so only the VIP writer's own posts & quote-posts appear
+    if (entry.reason?.$type === 'app.bsky.feed.defs#reasonRepost') continue;
+    const p = entry.post;
+    if (!p?.uri || !p.record) continue;
+    if (p.record.reply) continue;
+
+    const handle = p.author?.handle?.trim() || actor;
+    const displayName = p.author?.displayName?.trim() || `@${handle}`;
+    if (!feedTitle) {
+      feedTitle = `${displayName} (@${handle})`;
+    }
+
+    const postUrl =
+      atUriToBskyWebUrl(p.uri, handle) ||
+      `https://bsky.app/profile/${encodeURIComponent(handle)}`;
+    const rawText = p.record.text?.trim() || '';
+
+    // Secondary guard against manual @-replies
+    if (isSocialReplyPost('', rawText)) continue;
+
+    const bodyParagraphHtml = rawText
+      ? `<p>${renderBlueskyRichTextHtml(rawText, p.record.facets)}</p>`
+      : '';
+    const embedRendered = renderBlueskyEmbedHtml(p.embed, postUrl, 0);
+    const contentHtml = [bodyParagraphHtml, embedRendered.html]
+      .filter(Boolean)
+      .join('\n');
+
+    const outboundLinks = extractOutboundLinks(contentHtml, sourceSiteUrl);
+    const title = generateCleanSocialTitle('', rawText, outboundLinks);
+    const summaryText = rawText
+      ? embedRendered.summarySuffix
+        ? `${rawText} — ${embedRendered.summarySuffix}`
+        : rawText
+      : embedRendered.summarySuffix || title;
+    const summary = extractPlainTextSummary(summaryText, 340);
+
+    const rawDate = p.record.createdAt || p.indexedAt;
+    const publishedAt =
+      rawDate && !Number.isNaN(Date.parse(rawDate))
+        ? new Date(rawDate).toISOString()
+        : new Date().toISOString();
+
+    posts.push({
+      guid: p.uri,
+      title,
+      url: postUrl,
+      author: displayName,
+      published_at: publishedAt,
+      summary,
+      content_html: contentHtml || null,
+      outbound_links: outboundLinks,
+    });
+  }
+
+  return { feedTitle, posts };
+}
+
 export async function fetchAndParseFeed(
   feedUrl: string,
   sourceSiteUrl: string,
   options?: { sourceType?: DispatchSourceType }
 ): Promise<ParsedFeedResult> {
+  // V1.5+: Upgrade Bluesky feeds to the public AppView API so quote posts, link cards,
+  // and images render in full instead of "[contains quote post or other embedded content]"
+  const bskyActor = extractBlueskyActor(feedUrl, sourceSiteUrl);
+  if (bskyActor) {
+    try {
+      const apiResult = await fetchBlueskyAuthorFeed(bskyActor, sourceSiteUrl);
+      if (apiResult) {
+        return apiResult;
+      }
+    } catch {
+      // Fall through cleanly to Bluesky's RSS XML endpoint if AppView API is unreachable
+    }
+  }
+
   const xml = await fetchFeedXml(feedUrl);
   const feed = await rssParser.parseString(xml);
   const posts: ParsedFeedPost[] = [];

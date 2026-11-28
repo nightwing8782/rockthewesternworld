@@ -184,8 +184,14 @@ Deno.serve(async (req: Request) => {
           const urls = parsed.posts.map((p) => p.url);
 
           const [existingByGuidRes, existingByUrlRes] = await Promise.all([
-            supabase.from('dispatch_posts').select('guid').in('guid', guids),
-            supabase.from('dispatch_posts').select('url').in('url', urls),
+            supabase
+              .from('dispatch_posts')
+              .select('id, guid, url, content_html, summary')
+              .in('guid', guids),
+            supabase
+              .from('dispatch_posts')
+              .select('id, guid, url, content_html, summary')
+              .in('url', urls),
           ]);
 
           if (existingByGuidRes.error) {
@@ -199,23 +205,54 @@ Deno.serve(async (req: Request) => {
             );
           }
 
-          const existingGuids = new Set(
-            (existingByGuidRes.data ?? []).map((r: { guid: string }) => r.guid)
-          );
-          const existingUrls = new Set(
-            (existingByUrlRes.data ?? []).map((r: { url: string }) => r.url)
-          );
+          type ExistingPostStub = {
+            id: string;
+            guid: string;
+            url: string;
+            content_html: string | null;
+            summary: string | null;
+          };
+
+          const existingByGuid = new Map<string, ExistingPostStub>();
+          const existingByUrl = new Map<string, ExistingPostStub>();
+          for (const row of [
+            ...((existingByGuidRes.data ?? []) as ExistingPostStub[]),
+            ...((existingByUrlRes.data ?? []) as ExistingPostStub[]),
+          ]) {
+            existingByGuid.set(row.guid, row);
+            existingByUrl.set(row.url, row);
+          }
 
           const seenBatchGuids = new Set<string>();
           const seenBatchUrls = new Set<string>();
+          const placeholderRe = /\[contains quote post or other embedded content\]/i;
 
           for (const post of parsed.posts) {
-            if (
-              existingGuids.has(post.guid) ||
-              existingUrls.has(post.url) ||
-              seenBatchGuids.has(post.guid) ||
-              seenBatchUrls.has(post.url)
-            ) {
+            const existingRow =
+              existingByGuid.get(post.guid) ?? existingByUrl.get(post.url);
+            if (existingRow) {
+              // Auto-heal older Bluesky RSS rows that had placeholder text once AppView resolves real embeds
+              const hadPlaceholder =
+                placeholderRe.test(existingRow.content_html ?? '') ||
+                placeholderRe.test(existingRow.summary ?? '');
+              const nowResolved =
+                Boolean(post.content_html) &&
+                !placeholderRe.test(post.content_html ?? '');
+              if (hadPlaceholder && nowResolved) {
+                await supabase
+                  .from('dispatch_posts')
+                  .update({
+                    title: post.title,
+                    author: post.author,
+                    summary: post.summary,
+                    content_html: post.content_html,
+                    outbound_links: post.outbound_links,
+                  })
+                  .eq('id', existingRow.id);
+              }
+              continue;
+            }
+            if (seenBatchGuids.has(post.guid) || seenBatchUrls.has(post.url)) {
               continue;
             }
             seenBatchGuids.add(post.guid);
