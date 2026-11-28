@@ -208,6 +208,41 @@ function extractForwardedHeaderText(
   return relevant.join(' ');
 }
 
+/**
+ * Extracts the original newsletter author from a Gmail/Apple Mail manual
+ * forward block (e.g. "---------- Forwarded message ---------\nFrom: Casey Newton <...>").
+ */
+function extractOriginalForwardedAuthor(
+  textBody: string | null | undefined,
+  htmlBody: string | null | undefined
+): string | null {
+  const sourceText =
+    textBody ||
+    (htmlBody ? cheerio.load(htmlBody).text() : '');
+  const head = sourceText.slice(0, 2000);
+  const blockMatch = head.match(
+    /(?:-{3,}\s*Forwarded message\s*-{3,}|Begin forwarded message\s*:)[\s\S]{0,600}?From:\s*([^\r\n]+)/i
+  );
+  if (!blockMatch?.[1]) return null;
+  const rawFrom = blockMatch[1]
+    .replace(/\s+(?:Date|Sent|Subject|To):[\s\S]*$/i, '')
+    .trim();
+  return parseDisplayAuthor(rawFrom);
+}
+
+/**
+ * Strips leading Gmail/Apple Mail manual forward header blocks from plain text.
+ */
+function stripForwardedHeaderFromText(rawText: string | null | undefined): string {
+  if (!rawText) return '';
+  return rawText
+    .replace(
+      /^\s*(?:[\s\S]{0,120}?)(?:-{3,}\s*Forwarded message\s*-{3,}|Begin forwarded message\s*:)\s*(?:\r?\n)+(?:(?:From|Date|Sent|Subject|To|Cc|Reply-To):[^\r\n]*(?:\r?\n)+){1,8}/i,
+      ''
+    )
+    .trim();
+}
+
 function matchEmailSource(
   email: ResendReceivedEmail,
   emailSources: DispatchSourceRow[]
@@ -269,7 +304,8 @@ function cleanNewsletterHtml(
   sourceSiteUrl: string
 ): { contentHtml: string; canonicalUrl: string | null } {
   if (!rawHtml || !rawHtml.trim()) {
-    const escaped = (rawText ?? '')
+    const cleanedPlain = stripForwardedHeaderFromText(rawText);
+    const escaped = cleanedPlain
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;');
@@ -309,10 +345,26 @@ function cleanNewsletterHtml(
     }
   });
 
-  // Remove executable, hidden preheader, and tracking elements
+  // Remove executable, hidden preheader, and Gmail forward attribution elements
   $(
     'script, style, noscript, iframe, form, head, meta, link, title, .gmail_attr'
   ).remove();
+
+  // Remove manual Gmail / Apple Mail forwarded-message header blocks even without .gmail_attr
+  $('div, p, span').each((_, el) => {
+    const $el = $(el);
+    if ($el.find('table, article').length > 0) return;
+    const text = $el.text().replace(/\s+/g, ' ').trim();
+    if (
+      text.length > 0 &&
+      text.length < 700 &&
+      /^(?:-{3,}\s*Forwarded message\s*-{3,}|Begin forwarded message\s*:)/i.test(
+        text
+      )
+    ) {
+      $el.remove();
+    }
+  });
 
   // Remove 1x1 tracking pixels and open-tracking beacons
   $('img').each((_, el) => {
@@ -473,7 +525,11 @@ Deno.serve(async (req: Request) => {
     const postUrl =
       canonicalUrl ||
       `${matchedSource.site_url.replace(/\/$/, '')}/#dispatch-email-${encodeURIComponent(email.id)}`;
-    const summary = extractPlainTextSummary(email.text || contentHtml, 280);
+    const cleanedPlainText = stripForwardedHeaderFromText(email.text);
+    const summary = extractPlainTextSummary(
+      contentHtml || cleanedPlainText,
+      280
+    );
     const outboundLinks = extractOutboundLinks(
       contentHtml,
       matchedSource.site_url
@@ -482,7 +538,9 @@ Deno.serve(async (req: Request) => {
       email.created_at && !Number.isNaN(Date.parse(email.created_at))
         ? new Date(email.created_at).toISOString()
         : new Date().toISOString();
-    const author = parseDisplayAuthor(email.from);
+    const author =
+      extractOriginalForwardedAuthor(email.text, email.html) ||
+      parseDisplayAuthor(email.from);
 
     const { data: insertedPost, error: insertErr } = await supabase
       .from('dispatch_posts')
