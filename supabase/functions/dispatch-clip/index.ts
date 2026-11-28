@@ -120,6 +120,19 @@ const PROMO_LINK_TEXT_RE =
 const STANDALONE_NOISE_TEXT_RE =
   /^(?:to revisit this article,\s*visit my profile[\s\S]*|back to top|show more replies|replying to|want better search results\?.*preferred source.*|in your inbox:.*newsletter.*|\d+\s+(?:seconds?|minutes?|hours?|days?|weeks?|months?)\s+ago)$/i;
 
+function safeRemoveBySelectors(
+  $: cheerio.CheerioAPI,
+  selectors: string[],
+  maxProseParagraphs = 1
+): void {
+  $(selectors.join(', ')).each((_, el) => {
+    const $el = $(el);
+    if (countEditorialParagraphs($, $el) <= maxProseParagraphs) {
+      $el.remove();
+    }
+  });
+}
+
 function cleanClippedHtml(
   rawHtml: string | null | undefined,
   baseUrl: string,
@@ -129,10 +142,11 @@ function cleanClippedHtml(
 
   const $ = cheerio.load(rawHtml, null, false);
 
-  // 1. Remove executable / non-content tags right away
+  // 1. Remove executable / non-content tags right away (never strip container if it holds the article)
   $(
-    'script, style, noscript, iframe, form, input, button, select, textarea, svg, nav, aside, header, footer'
+    'script, style, noscript, iframe, form, input, button, select, textarea, svg, nav, aside'
   ).remove();
+  safeRemoveBySelectors($, ['header', 'footer'], 0);
 
   // 2. Resolve relative links & images before scanning sections
   $('a[href]').each((_, el) => {
@@ -223,23 +237,31 @@ function cleanClippedHtml(
       });
     }
 
-    $box.remove();
+    if (countEditorialParagraphs($, $box) <= 1) {
+      $box.remove();
+    }
   });
 
-  // 4. Strip known magazine chrome, comments (incl. Viafoura/Coral), recirculation rails, video widgets, bios, and topic clouds
-  $(
+  // 4. Identify the opening editorial paragraph so comment/widget pruning NEVER deletes the article body
+  const firstProseP = $('p')
+    .filter((_, p) => {
+      const $p = $(p);
+      const txt = $p.text().replace(/\s+/g, ' ').trim();
+      return (
+        txt.length >= 140 &&
+        !/to revisit this article,\s*visit my profile/i.test(txt) &&
+        $p.find('a[href*="#intcid="]').length === 0
+      );
+    })
+    .first()
+    .get(0);
+
+  // 4b. Strip known magazine chrome, recirculation rails, video widgets, bios, and topic clouds
+  // NOTE: Intentionally do NOT match `[class*="paywall"]` because Condé Nast (WIRED, New Yorker,
+  // Vanity Fair) wraps unlocked subscriber article paragraphs inside `<div class="paywall">`!
+  safeRemoveBySelectors(
+    $,
     [
-      '[id*="comment" i]',
-      '[class*="comment" i]',
-      '[data-testid*="comment" i]',
-      '[aria-label*="comment" i]',
-      '[id*="viafoura" i]',
-      '[class*="viafoura" i]',
-      '[class*="vf-" i]',
-      '[id*="coral" i]',
-      '[class*="coral" i]',
-      '[data-testid*="Conversation" i]',
-      '[class*="Conversation" i]',
       '[data-testid*="MostPopular" i]',
       '[class*="MostPopular" i]',
       '[data-testid*="Recirc" i]',
@@ -260,18 +282,36 @@ function cleanClippedHtml(
       '[class*="SummaryList" i]',
       '[class*="InlineRecirc" i]',
       '[class*="Newsletter" i]',
-      '[class*="Paywall" i]',
       '[class*="ShareTools" i]',
       '[class*="SocialIcons" i]',
+    ],
+    1
+  );
+
+  // 4c. Strip dedicated comment widget containers (only if they do NOT contain the opening article paragraph)
+  $(
+    [
+      '[id*="comment" i]',
+      '[class*="comment" i]',
+      '[data-testid*="comment" i]',
+      '[aria-label*="comment" i]',
+      '[id*="viafoura" i]',
+      '[class*="viafoura" i]',
+      '[class*="vf-" i]',
+      '[id*="coral" i]',
+      '[class*="coral" i]',
+      '[data-testid*="Conversation" i]',
+      '[class*="Conversation" i]',
     ].join(', ')
-  ).remove();
+  ).each((_, el) => {
+    const $el = $(el);
+    if (firstProseP && ($el.is(firstProseP) || $el.find(firstProseP).length > 0)) {
+      return;
+    }
+    $el.remove();
+  });
 
   // 5. Remove multi-paragraph Comments sections (which may contain long reader comments)
-  const firstProseP = $('p')
-    .filter((_, p) => $(p).text().replace(/\s+/g, ' ').trim().length >= 140)
-    .first()
-    .get(0);
-
   $('h2, h3, h4, h5, p, div, span, strong').each((_, el) => {
     const $el = $(el);
     if ($el.children('div, section, ul, ol, table').length > 0) return;
@@ -309,26 +349,35 @@ function cleanClippedHtml(
       toRemove.remove();
     }
 
-    target.remove();
+    if (!firstProseP || target.find(firstProseP).length === 0) {
+      target.remove();
+    }
   });
 
   // 5b. Heading-anchored section removal (handles randomized/hashed CSS classes on Condé Nast, NYT, Atlantic)
   $('h2, h3, h4, h5, p, div, span, strong').each((_, el) => {
     const $el = $(el);
-    if ($el.closest('html').length === 0 && $el.parent().length === 0) return;
     if ($el.children('div, section, ul, ol, table').length > 0) return;
     const text = $el.text().replace(/\s+/g, ' ').trim();
     if (!NOISE_HEADING_RE.test(text)) return;
 
     const $widget = findEnclosingWidgetContainer($, $el, 1);
-    $widget.remove();
+    if (
+      countEditorialParagraphs($, $widget) <= 1 &&
+      (!firstProseP || $widget.find(firstProseP).length === 0)
+    ) {
+      $widget.remove();
+    }
   });
 
   // 6. Strip Condé Nast inline recirculation / Read More cards (`#intcid=` tracking links)
   $('a[href*="#intcid="]').each((_, a) => {
     const $a = $(a);
     const $card = findEnclosingWidgetContainer($, $a, 0);
-    if (countEditorialParagraphs($, $card) === 0) {
+    if (
+      countEditorialParagraphs($, $card) === 0 &&
+      (!firstProseP || $card.find(firstProseP).length === 0)
+    ) {
       $card.remove();
     } else {
       $a.remove();
@@ -377,7 +426,19 @@ function cleanClippedHtml(
     });
   }
 
-  const bodyHtml = $.html().trim() || null;
+  let bodyHtml = $.html().trim() || null;
+
+  // 10. Safety fallback: if pruning ever stripped the entire body, fall back to raw paragraphs
+  const cleanedTextLen = bodyHtml ? cheerio.load(bodyHtml).text().replace(/\s+/g, ' ').trim().length : 0;
+  if (cleanedTextLen < 120) {
+    const $fallback = cheerio.load(rawHtml, null, false);
+    $fallback('script, style, noscript, iframe, form, button, svg, nav, aside').remove();
+    const fallbackHtml = $fallback.html().trim();
+    if (fallbackHtml) {
+      bodyHtml = fallbackHtml;
+    }
+  }
+
   if (!bodyHtml) return { bodyHtml: null, fullHtml: null };
 
   const curatedRelated = relatedStories.slice(0, 6);
