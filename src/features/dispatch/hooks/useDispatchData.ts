@@ -309,6 +309,8 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       siteUrl: string;
       alertMode: DispatchAlertMode;
       sourceType?: DispatchSourceType;
+      captureMethod?: 'rss' | 'email';
+      inboundSenderPattern?: string;
       manualFeedUrl?: string;
       manualName?: string;
     }): Promise<DispatchActionResult<DispatchSource>> => {
@@ -322,10 +324,82 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
 
       let resolvedSiteUrl =
         deriveSiteHomeUrl(normalizedInputUrl) || normalizedInputUrl;
+      let resolvedName = input.manualName?.trim() || '';
+
+      // V1.4+: Direct Inbound Email Newsletter allowlist creation (zero RSS probe)
+      if (input.captureMethod === 'email') {
+        if (!resolvedName) {
+          resolvedName = extractHostnameLabel(resolvedSiteUrl);
+        }
+
+        let emailFeedUrl: string;
+        try {
+          const parsed = new URL(resolvedSiteUrl);
+          const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+          const cleanPath = parsed.pathname.replace(/\/+$/, '');
+          emailFeedUrl = `email://${host}${cleanPath}`;
+        } catch {
+          emailFeedUrl = `email://${resolvedName.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+        }
+
+        const cleanedPattern = (input.inboundSenderPattern ?? '')
+          .split(',')
+          .map((p) => p.trim().toLowerCase())
+          .filter(Boolean)
+          .join(',');
+
+        if (!cleanedPattern) {
+          return {
+            ok: false,
+            error:
+              'Enter at least one sender matcher (such as the newsletter domain, sender email, or publication name).',
+          };
+        }
+
+        try {
+          const supabase = createClient();
+          const { data, error } = await supabase
+            .from('dispatch_sources')
+            .insert({
+              name: resolvedName,
+              site_url: resolvedSiteUrl,
+              feed_url: emailFeedUrl,
+              alert_mode: input.alertMode,
+              capture_method: 'email',
+              source_type: input.sourceType ?? 'newsletter',
+              inbound_sender_pattern: cleanedPattern,
+              is_active: true,
+            })
+            .select('*')
+            .single();
+
+          if (error) {
+            if (error.code === '23505') {
+              return {
+                ok: false,
+                error: 'This newsletter is already in your VIP Sources.',
+              };
+            }
+            return { ok: false, error: error.message };
+          }
+
+          const inserted = data as DispatchSource;
+          setSources((prev) => [...prev, inserted]);
+          return { ok: true, data: inserted };
+        } catch (err) {
+          return {
+            ok: false,
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Failed to add email newsletter source.',
+          };
+        }
+      }
+
       let feedUrl: string | null = input.manualFeedUrl?.trim()
         ? normalizeHttpUrl(input.manualFeedUrl)
         : null;
-      let resolvedName = input.manualName?.trim() || '';
       let discoveredType: DispatchSourceType | undefined;
 
       if (input.manualFeedUrl?.trim() && !feedUrl) {
@@ -351,7 +425,7 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
         return {
           ok: false,
           error:
-            'Could not auto-detect an RSS/Atom feed for that URL. Click "Specify feed URL manually" to enter the direct feed address.',
+            'Could not auto-detect an RSS/Atom feed for that URL. Click "Specify feed URL manually" to enter a direct feed, or switch to "Inbound Email Newsletter" above.',
         };
       }
 

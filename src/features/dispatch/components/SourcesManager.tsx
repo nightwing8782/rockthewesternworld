@@ -77,6 +77,8 @@ interface SourcesManagerProps {
     siteUrl: string;
     alertMode: DispatchAlertMode;
     sourceType?: DispatchSourceType;
+    captureMethod?: 'rss' | 'email';
+    inboundSenderPattern?: string;
     manualFeedUrl?: string;
     manualName?: string;
   }) => Promise<DispatchActionResult<DispatchSource>>;
@@ -95,6 +97,43 @@ interface SourcesManagerProps {
   onRemoveSource: (
     sourceId: string
   ) => Promise<DispatchActionResult<{ id: string; name: string }>>;
+}
+
+const GENERIC_NEWSLETTER_HOSTS = new Set([
+  'substack.com',
+  'patreon.com',
+  'beehiiv.com',
+  'medium.com',
+  'ghost.io',
+  'ghost.org',
+]);
+
+function suggestEmailSenderMatchers(name: string, rawUrl: string): string {
+  const parts: string[] = [];
+  const cleanName = name.trim().toLowerCase();
+  if (cleanName.length >= 3) {
+    parts.push(cleanName);
+  }
+  if (rawUrl.trim()) {
+    try {
+      const normalized = /^https?:\/\//i.test(rawUrl.trim())
+        ? rawUrl.trim()
+        : `https://${rawUrl.trim()}`;
+      const parsed = new URL(normalized);
+      const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+      if (host && !GENERIC_NEWSLETTER_HOSTS.has(host)) {
+        parts.push(host);
+        // For Beehiiv/Substack subdomains, also include the unique subdomain slug
+        const subMatch = host.match(/^([a-z0-9-]+)\.(?:beehiiv|substack)\.com$/);
+        if (subMatch?.[1] && subMatch[1].length >= 4 && !parts.includes(subMatch[1])) {
+          parts.push(subMatch[1]);
+        }
+      }
+    } catch {
+      // Ignore partial URL while typing
+    }
+  }
+  return Array.from(new Set(parts)).join(', ');
 }
 
 function formatLastFetched(
@@ -124,6 +163,7 @@ export function SourcesManager({
   onToggleActive,
   onRemoveSource,
 }: SourcesManagerProps) {
+  const [addMode, setAddMode] = useState<'rss' | 'email'>('rss');
   const [siteUrl, setSiteUrl] = useState(() => quickAddUrl ?? '');
   const [alertMode, setAlertMode] = useState<DispatchAlertMode>('daily_digest');
   const [sourceType, setSourceType] = useState<DispatchSourceType>(() =>
@@ -133,6 +173,10 @@ export function SourcesManager({
   const [showManual, setShowManual] = useState(false);
   const [manualFeedUrl, setManualFeedUrl] = useState('');
   const [manualName, setManualName] = useState('');
+  const [emailName, setEmailName] = useState('');
+  const [emailSiteUrl, setEmailSiteUrl] = useState('');
+  const [emailPattern, setEmailPattern] = useState('');
+  const [patternManuallyEdited, setPatternManuallyEdited] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
   const [isProbingQuickAdd, setIsProbingQuickAdd] = useState(
     Boolean(quickAddUrl)
@@ -253,10 +297,39 @@ export function SourcesManager({
     setShowSyncHint(false);
     setIsAdding(true);
 
+    if (addMode === 'email') {
+      const result = await onAddSource({
+        siteUrl: emailSiteUrl,
+        alertMode,
+        sourceType: 'newsletter',
+        captureMethod: 'email',
+        manualName: emailName,
+        inboundSenderPattern: emailPattern,
+      });
+
+      setIsAdding(false);
+
+      if (!result.ok) {
+        setFeedback({ type: 'error', message: result.error });
+        return;
+      }
+
+      setEmailName('');
+      setEmailSiteUrl('');
+      setEmailPattern('');
+      setPatternManuallyEdited(false);
+      setFeedback({
+        type: 'success',
+        message: `Allowlisted "${result.data.name}" for Inbound Email. Forward issues or subscribe with your private Resend receiving address to ingest them automatically.`,
+      });
+      return;
+    }
+
     const result = await onAddSource({
       siteUrl,
       alertMode,
       sourceType,
+      captureMethod: 'rss',
       manualFeedUrl: showManual ? manualFeedUrl : undefined,
       manualName: showManual ? manualName : undefined,
     });
@@ -411,127 +484,325 @@ export function SourcesManager({
                   : 'Quick-Add & Paid Capture Setup'}
               </span>
             </button>
-            <button
-              id="toggle-manual-feed-btn"
-              type="button"
-              onClick={() => setShowManual((v) => !v)}
-              className="text-xs font-serif text-[#66615C] underline underline-offset-4 hover:text-[#1E40AF] cursor-pointer"
-            >
-              {showManual
-                ? 'Hide manual feed override'
-                : 'Specify feed URL manually'}
-            </button>
+            {addMode === 'rss' && (
+              <button
+                id="toggle-manual-feed-btn"
+                type="button"
+                onClick={() => setShowManual((v) => !v)}
+                className="text-xs font-serif text-[#66615C] underline underline-offset-4 hover:text-[#1E40AF] cursor-pointer"
+              >
+                {showManual
+                  ? 'Hide manual feed override'
+                  : 'Specify feed URL manually'}
+              </button>
+            )}
           </div>
         </div>
 
-        <p className="mt-1.5 text-sm font-serif text-[#57534E]">
-          Paste any blog homepage, Bluesky profile (
-          <code className="font-mono text-xs">bsky.app/profile/…</code>), or
-          article URL to auto-detect its RSS/Atom feed.
-        </p>
-
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row">
-          <label htmlFor="writer-url-input" className="sr-only">
-            Writer website or Bluesky profile URL
-          </label>
-          <input
-            id="writer-url-input"
-            type="text"
-            required
-            value={siteUrl}
-            onChange={(e) => {
-              const nextVal = e.target.value;
-              setSiteUrl(nextVal);
-              if (!typeManuallyChosen && nextVal.trim()) {
-                setSourceType(inferSourceType(nextVal, manualFeedUrl));
-              }
-            }}
-            placeholder="https://example-writer.com or bsky.app/profile/handle"
-            disabled={isAdding || isProbingQuickAdd}
-            className="flex-1 border border-[#DDD5C7] bg-white px-3.5 py-2.5 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
-          />
-
-          <label htmlFor="writer-source-type-select" className="sr-only">
-            Source type
-          </label>
-          <select
-            id="writer-source-type-select"
-            value={sourceType}
-            onChange={(e) => {
-              setSourceType(e.target.value as DispatchSourceType);
-              setTypeManuallyChosen(true);
-            }}
-            disabled={isAdding || isProbingQuickAdd}
-            className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
-          >
-            <option value="blog">Blog</option>
-            <option value="newsletter">Newsletter</option>
-            <option value="social">Social</option>
-          </select>
-
-          <label htmlFor="writer-alert-mode-select" className="sr-only">
-            Alert mode
-          </label>
-          <select
-            id="writer-alert-mode-select"
-            value={alertMode}
-            onChange={(e) => setAlertMode(e.target.value as DispatchAlertMode)}
-            disabled={isAdding || isProbingQuickAdd}
-            className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
-          >
-            <option value="daily_digest">Daily Digest</option>
-            <option value="instant">Instant Alert</option>
-          </select>
-
+        {/* Capture mode toggle: RSS / Social vs Inbound Email Newsletter */}
+        <div
+          role="group"
+          aria-label="Choose how to add a VIP source"
+          className="mt-3 inline-flex border border-[#1C1917] bg-white"
+        >
           <button
-            id="add-writer-submit-btn"
-            type="submit"
-            disabled={isAdding || isProbingQuickAdd || !siteUrl.trim()}
-            className="border border-[#1C1917] bg-[#1C1917] px-5 py-2.5 text-xs font-display uppercase tracking-widest font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50"
+            id="add-mode-rss-btn"
+            type="button"
+            onClick={() => {
+              setAddMode('rss');
+              setFeedback(null);
+            }}
+            className={`px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+              addMode === 'rss'
+                ? 'bg-[#1C1917] text-[#FAF8F5]'
+                : 'text-[#57534E] hover:text-[#1C1917]'
+            }`}
           >
-            {isProbingQuickAdd
-              ? 'Scanning…'
-              : isAdding
-                ? 'Subscribing…'
-                : quickAddUrl && manualFeedUrl
-                  ? 'Confirm & Subscribe'
-                  : 'Discover & Add'}
+            RSS / Social Feed
+          </button>
+          <button
+            id="add-mode-email-btn"
+            type="button"
+            onClick={() => {
+              setAddMode('email');
+              setFeedback(null);
+            }}
+            className={`inline-flex items-center gap-1.5 border-l border-[#1C1917] px-3 py-1.5 text-[11px] font-display uppercase tracking-wider font-bold transition-colors cursor-pointer ${
+              addMode === 'email'
+                ? 'bg-[#B45309] text-[#FAF8F5]'
+                : 'text-[#57534E] hover:text-[#1C1917]'
+            }`}
+          >
+            <Mail className="w-3 h-3" />
+            <span>Inbound Email Newsletter</span>
           </button>
         </div>
 
-        {showManual && (
-          <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#DDD5C7] pt-4 sm:grid-cols-2">
-            <div>
-              <label
-                htmlFor="manual-feed-url-input"
-                className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
-              >
-                Direct Feed URL (optional)
+        {addMode === 'rss' ? (
+          <>
+            <p className="mt-2.5 text-sm font-serif text-[#57534E]">
+              Paste any blog homepage, Bluesky profile (
+              <code className="font-mono text-xs">bsky.app/profile/…</code>), or
+              article URL to auto-detect its RSS/Atom feed.
+            </p>
+
+            <div className="mt-4 flex flex-col gap-3 sm:flex-row">
+              <label htmlFor="writer-url-input" className="sr-only">
+                Writer website or Bluesky profile URL
               </label>
               <input
-                id="manual-feed-url-input"
+                id="writer-url-input"
                 type="text"
-                value={manualFeedUrl}
-                onChange={(e) => setManualFeedUrl(e.target.value)}
-                placeholder="https://example-writer.com/feed.xml"
-                className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 font-mono text-xs text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                required
+                value={siteUrl}
+                onChange={(e) => {
+                  const nextVal = e.target.value;
+                  setSiteUrl(nextVal);
+                  if (!typeManuallyChosen && nextVal.trim()) {
+                    setSourceType(inferSourceType(nextVal, manualFeedUrl));
+                  }
+                }}
+                placeholder="https://example-writer.com or bsky.app/profile/handle"
+                disabled={isAdding || isProbingQuickAdd}
+                className="flex-1 border border-[#DDD5C7] bg-white px-3.5 py-2.5 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
               />
+
+              <label htmlFor="writer-source-type-select" className="sr-only">
+                Source type
+              </label>
+              <select
+                id="writer-source-type-select"
+                value={sourceType}
+                onChange={(e) => {
+                  setSourceType(e.target.value as DispatchSourceType);
+                  setTypeManuallyChosen(true);
+                }}
+                disabled={isAdding || isProbingQuickAdd}
+                className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+              >
+                <option value="blog">Blog</option>
+                <option value="newsletter">Newsletter</option>
+                <option value="social">Social</option>
+              </select>
+
+              <label htmlFor="writer-alert-mode-select" className="sr-only">
+                Alert mode
+              </label>
+              <select
+                id="writer-alert-mode-select"
+                value={alertMode}
+                onChange={(e) =>
+                  setAlertMode(e.target.value as DispatchAlertMode)
+                }
+                disabled={isAdding || isProbingQuickAdd}
+                className="border border-[#DDD5C7] bg-white px-3 py-2.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+              >
+                <option value="daily_digest">Daily Digest</option>
+                <option value="instant">Instant Alert</option>
+              </select>
+
+              <button
+                id="add-writer-submit-btn"
+                type="submit"
+                disabled={isAdding || isProbingQuickAdd || !siteUrl.trim()}
+                className="border border-[#1C1917] bg-[#1C1917] px-5 py-2.5 text-xs font-display uppercase tracking-widest font-bold text-[#FAF8F5] hover:bg-[#1E40AF] hover:border-[#1E40AF] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isProbingQuickAdd
+                  ? 'Scanning…'
+                  : isAdding
+                    ? 'Subscribing…'
+                    : quickAddUrl && manualFeedUrl
+                      ? 'Confirm & Subscribe'
+                      : 'Discover & Add'}
+              </button>
             </div>
+
+            {showManual && (
+              <div className="mt-4 grid grid-cols-1 gap-3 border-t border-[#DDD5C7] pt-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="manual-feed-url-input"
+                    className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
+                  >
+                    Direct Feed URL (optional)
+                  </label>
+                  <input
+                    id="manual-feed-url-input"
+                    type="text"
+                    value={manualFeedUrl}
+                    onChange={(e) => setManualFeedUrl(e.target.value)}
+                    placeholder="https://example-writer.com/feed.xml"
+                    className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 font-mono text-xs text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="manual-site-name-input"
+                    className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
+                  >
+                    Display Name (optional)
+                  </label>
+                  <input
+                    id="manual-site-name-input"
+                    type="text"
+                    value={manualName}
+                    onChange={(e) => setManualName(e.target.value)}
+                    placeholder="Writer or publication name"
+                    className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 text-xs font-serif text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                  />
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="mt-4 space-y-4">
+            {/* Plain-English explanation of Inbound Email Newsletter allowlisting */}
+            <div className="border-l-2 border-[#B45309] bg-[#F2ECE1]/70 px-4 py-3 text-xs font-serif leading-relaxed text-[#44403C] space-y-1">
+              <p className="font-display text-[10px] font-bold uppercase tracking-[0.18em] text-[#B45309]">
+                ◆ How Inbound Email Newsletters Work
+              </p>
+              <p>
+                Use this for newsletters without a public RSS feed (such as{' '}
+                <strong>Beehiiv</strong>, <strong>Puck</strong>, paid{' '}
+                <strong>Substacks</strong>, or <strong>Patreon</strong>{' '}
+                dispatches).
+              </p>
+              <ol className="list-decimal pl-4 space-y-0.5">
+                <li>
+                  <strong>Allowlist it below</strong> so your Resend webhook
+                  recognizes incoming issues (all unlisted/promotional mail is
+                  automatically ignored).
+                </li>
+                <li>
+                  <strong>Route issues to Dispatch:</strong> either subscribe on
+                  the newsletter&apos;s site using your private Resend receiving
+                  address, or add the sender to your Gmail forwarding filter.
+                </li>
+              </ol>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="email-source-name-input"
+                  className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
+                >
+                  Publication Name
+                </label>
+                <input
+                  id="email-source-name-input"
+                  type="text"
+                  required
+                  value={emailName}
+                  onChange={(e) => {
+                    const nextName = e.target.value;
+                    setEmailName(nextName);
+                    if (!patternManuallyEdited) {
+                      setEmailPattern(
+                        suggestEmailSenderMatchers(nextName, emailSiteUrl)
+                      );
+                    }
+                  }}
+                  placeholder="e.g., The Freewheeling"
+                  disabled={isAdding}
+                  className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="email-source-url-input"
+                  className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
+                >
+                  Newsletter Website URL
+                </label>
+                <input
+                  id="email-source-url-input"
+                  type="text"
+                  required
+                  value={emailSiteUrl}
+                  onChange={(e) => {
+                    const nextUrl = e.target.value;
+                    setEmailSiteUrl(nextUrl);
+                    if (!patternManuallyEdited) {
+                      setEmailPattern(
+                        suggestEmailSenderMatchers(emailName, nextUrl)
+                      );
+                    }
+                  }}
+                  placeholder="https://example.beehiiv.com/"
+                  disabled={isAdding}
+                  className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 text-sm font-serif text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
+                />
+              </div>
+            </div>
+
             <div>
               <label
-                htmlFor="manual-site-name-input"
+                htmlFor="email-sender-pattern-input"
                 className="block text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
               >
-                Display Name (optional)
+                Sender Matchers (comma-separated)
               </label>
               <input
-                id="manual-site-name-input"
+                id="email-sender-pattern-input"
                 type="text"
-                value={manualName}
-                onChange={(e) => setManualName(e.target.value)}
-                placeholder="Writer or publication name"
-                className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 text-xs font-serif text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                required
+                value={emailPattern}
+                onChange={(e) => {
+                  setEmailPattern(e.target.value);
+                  setPatternManuallyEdited(true);
+                }}
+                placeholder="the freewheeling, graemes-newsletter-9b7503.beehiiv.com"
+                disabled={isAdding}
+                className="mt-1 w-full border border-[#DDD5C7] bg-white px-3 py-2 font-mono text-xs text-[#1C1917] placeholder:text-[#9C9589] focus:border-[#1E40AF] focus:outline-none disabled:opacity-60"
               />
+              <p className="mt-1 text-[11px] font-serif text-[#66615C]">
+                Your webhook checks each incoming email&apos;s{' '}
+                <em>From</em>, <em>Reply-To</em>, <em>Subject</em>, and
+                forwarded headers against these keywords. Avoid generic platform
+                domains like{' '}
+                <code className="font-mono text-[10px]">substack.com</code> or{' '}
+                <code className="font-mono text-[10px]">beehiiv.com</code> on
+                their own so unrelated mail isn&apos;t matched.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="flex items-center gap-2">
+                <label
+                  htmlFor="email-alert-mode-select"
+                  className="text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#66615C]"
+                >
+                  Delivery:
+                </label>
+                <select
+                  id="email-alert-mode-select"
+                  value={alertMode}
+                  onChange={(e) =>
+                    setAlertMode(e.target.value as DispatchAlertMode)
+                  }
+                  disabled={isAdding}
+                  className="border border-[#DDD5C7] bg-white px-3 py-1.5 text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                >
+                  <option value="daily_digest">Daily Digest</option>
+                  <option value="instant">Instant Alert</option>
+                </select>
+              </div>
+
+              <button
+                id="add-email-source-submit-btn"
+                type="submit"
+                disabled={
+                  isAdding ||
+                  !emailName.trim() ||
+                  !emailSiteUrl.trim() ||
+                  !emailPattern.trim()
+                }
+                className="border border-[#B45309] bg-[#B45309] px-5 py-2 text-xs font-display uppercase tracking-widest font-bold text-[#FAF8F5] hover:bg-[#1C1917] hover:border-[#1C1917] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {isAdding ? 'Allowlisting…' : 'Allowlist Email Source'}
+              </button>
             </div>
           </div>
         )}

@@ -75,6 +75,8 @@ interface DispatchShellProps {
     siteUrl: string;
     alertMode: DispatchAlertMode;
     sourceType?: DispatchSourceType;
+    captureMethod?: 'rss' | 'email';
+    inboundSenderPattern?: string;
     manualFeedUrl?: string;
     manualName?: string;
   }) => Promise<DispatchActionResult<DispatchSource>>;
