@@ -2,14 +2,16 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ExternalLink,
   Feather,
   Lock,
   RefreshCw,
+  Scissors,
   Star,
+  X,
 } from 'lucide-react';
 import type {
   DispatchAlertMode,
@@ -18,6 +20,13 @@ import type {
   DispatchSource,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
+import {
+  CLIP_ACK_MESSAGE,
+  CLIP_READY_MESSAGE,
+  extractClipPayloadFromMessage,
+  type ClipArticlePayload,
+  type ClipArticleResult,
+} from '../utils/clipper';
 import { readBrowserSelection } from '../utils/studioDraft';
 import { ArticleReaderModal } from './ArticleReaderModal';
 import { DiscoveryRadar } from './DiscoveryRadar';
@@ -32,6 +41,7 @@ interface DispatchShellProps {
   loading: boolean;
   refreshing: boolean;
   syncing: boolean;
+  clipping: boolean;
   loadError: string | null;
   onRefresh: () => void;
   onSyncFeedsNow: (options?: { scanBlogrolls?: boolean }) => Promise<
@@ -42,6 +52,9 @@ interface DispatchShellProps {
       blogrollCandidatesAdded: number;
     }>
   >;
+  onClipArticle: (
+    payload: ClipArticlePayload
+  ) => Promise<DispatchActionResult<ClipArticleResult>>;
   onSignOut: () => Promise<void>;
   onToggleStar: (
     postId: string,
@@ -104,9 +117,11 @@ export function DispatchShell({
   loading,
   refreshing,
   syncing,
+  clipping,
   loadError,
   onRefresh,
   onSyncFeedsNow,
+  onClipArticle,
   onSignOut,
   onToggleStar,
   onAddSource,
@@ -122,6 +137,15 @@ export function DispatchShell({
     const raw = new URLSearchParams(window.location.search).get('addUrl');
     return raw?.trim() || null;
   });
+  const [clipSessionState, setClipSessionState] = useState<
+    'idle' | 'waiting' | 'saving'
+  >(() => {
+    if (typeof window === 'undefined') return 'idle';
+    return new URLSearchParams(window.location.search).get('clip') === '1'
+      ? 'waiting'
+      : 'idle';
+  });
+  const clipHandledRef = useRef(false);
   const [activeTab, setActiveTab] = useState<TabKey>(() => {
     if (typeof window === 'undefined') return 'feed';
     const hasAddUrl = Boolean(
@@ -137,6 +161,83 @@ export function DispatchShell({
     type: 'info' | 'error';
     message: string;
   } | null>(null);
+
+  const clearClipQueryParam = () => {
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('clip')) {
+        url.searchParams.delete('clip');
+        window.history.replaceState({}, '', url.pathname + url.search);
+      }
+    }
+  };
+
+  // V1.4: Listen for authenticated Browser Clipper bookmarklet payload via postMessage
+  useEffect(() => {
+    if (clipSessionState !== 'waiting' || typeof window === 'undefined') return;
+
+    let disposed = false;
+
+    const handleMessage = async (event: MessageEvent) => {
+      if (disposed || clipHandledRef.current) return;
+      const payload = extractClipPayloadFromMessage(event.data);
+      if (!payload) return;
+
+      clipHandledRef.current = true;
+      setClipSessionState('saving');
+      setStatusNotice(null);
+      clearClipQueryParam();
+
+      // Acknowledge receipt so the bookmarklet stops retry timers
+      try {
+        const sourceWin = event.source as Window | null;
+        sourceWin?.postMessage(CLIP_ACK_MESSAGE, event.origin || '*');
+      } catch {
+        // Non-fatal if opener already navigated away
+      }
+
+      const result = await onClipArticle(payload);
+      if (disposed) return;
+
+      setClipSessionState('idle');
+
+      if (!result.ok) {
+        setStatusNotice({
+          type: 'error',
+          message: `Clip failed: ${result.error}`,
+        });
+        return;
+      }
+
+      setActiveTab('feed');
+      setSelectedSourceId('all');
+      setActivePostId(result.data.postId);
+      setStatusNotice({
+        type: 'info',
+        message: `${result.data.updatedExisting ? 'Updated clip' : 'Clipped'} from ${result.data.sourceName} — starred & ready for Studio Draft.`,
+      });
+    };
+
+    window.addEventListener('message', handleMessage);
+
+    const signalReady = () => {
+      if (disposed || clipHandledRef.current) return;
+      try {
+        window.opener?.postMessage(CLIP_READY_MESSAGE, '*');
+      } catch {
+        // Opener may be closed or unavailable
+      }
+    };
+
+    signalReady();
+    const retryTimer = window.setTimeout(signalReady, 400);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(retryTimer);
+      window.removeEventListener('message', handleMessage);
+    };
+  }, [clipSessionState, onClipArticle]);
 
   const handleClearQuickAdd = () => {
     setQuickAddUrl(null);
@@ -359,6 +460,36 @@ export function DispatchShell({
             {loadError}. Make sure you have run the{' '}
             <code className="font-mono">20261126_dispatch_reader.sql</code>{' '}
             migration in Supabase.
+          </div>
+        )}
+
+        {(clipSessionState !== 'idle' || clipping) && (
+          <div
+            id="dispatch-clip-banner"
+            role="status"
+            className="mt-5 flex items-center justify-between gap-3 border-2 border-[#1E40AF] bg-[#F2ECE1] px-4 py-3 text-xs font-serif text-[#1C1917]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Scissors className="w-4 h-4 shrink-0 text-[#1E40AF]" />
+              <p className="animate-pulse">
+                {clipSessionState === 'saving' || clipping
+                  ? 'Saving clipped full-text article to Personal Dispatch…'
+                  : 'Waiting for article clip from your publication tab…'}
+              </p>
+            </div>
+            {clipSessionState === 'waiting' && !clipping && (
+              <button
+                type="button"
+                onClick={() => {
+                  setClipSessionState('idle');
+                  clearClipQueryParam();
+                }}
+                aria-label="Dismiss clip listener"
+                className="p-1 text-[#66615C] hover:text-[#1C1917] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
         )}
 

@@ -26,6 +26,7 @@ interface DispatchSourceRow {
   feed_url: string;
   alert_mode: 'instant' | 'daily_digest';
   is_active: boolean;
+  capture_method?: 'rss' | 'email' | 'clip';
   last_fetched_at: string | null;
   blogroll_scanned_at?: string | null;
   created_at: string;
@@ -157,7 +158,12 @@ Deno.serve(async (req: Request) => {
       if (feedDomain) subscribedDomains.add(feedDomain);
     }
 
-    const activeSources = allSources.filter((s) => s.is_active);
+    const activeSources = allSources.filter(
+      (s) =>
+        s.is_active &&
+        (s.capture_method ?? 'rss') === 'rss' &&
+        /^https?:\/\//i.test(s.feed_url)
+    );
     const results = [];
 
     for (const source of activeSources) {

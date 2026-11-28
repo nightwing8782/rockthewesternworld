@@ -1,9 +1,26 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Bookmark, Check, Copy, RefreshCw, Smartphone, X } from 'lucide-react';
-import type { DispatchAlertMode, DispatchSource } from '@/types/dispatch';
+import {
+  Bookmark,
+  Check,
+  Copy,
+  Mail,
+  RefreshCw,
+  Scissors,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import type {
+  DispatchAlertMode,
+  DispatchCaptureMethod,
+  DispatchSource,
+} from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
+import {
+  CLIP_BOOKMARKLET_CODE,
+  RESEND_INBOUND_WEBHOOK_URL,
+} from '../utils/clipper';
 import {
   deriveSiteHomeUrl,
   discoverFeedInBrowser,
@@ -12,6 +29,32 @@ import {
 
 const QUICK_ADD_PREFIX = 'https://rockthewesternworld.com/dispatch/?addUrl=';
 const BOOKMARKLET_CODE = `javascript:(function(){window.open('${QUICK_ADD_PREFIX}'+encodeURIComponent(location.href),'_blank');})();`;
+
+type CopyTargetKey = 'bookmarklet' | 'shortcut' | 'clipper' | 'webhook';
+
+const CAPTURE_METHOD_META: Record<
+  DispatchCaptureMethod,
+  { label: string; badgeClass: string; timestampLabel: string; emptyLabel: string }
+> = {
+  rss: {
+    label: 'RSS',
+    badgeClass: 'border-[#DDD5C7] bg-[#FAF8F5] text-[#57534E]',
+    timestampLabel: 'Last synced',
+    emptyLabel: 'Pending first cron sync',
+  },
+  email: {
+    label: 'EMAIL',
+    badgeClass: 'border-[#B45309] bg-[#F2ECE1] text-[#B45309]',
+    timestampLabel: 'Last received',
+    emptyLabel: 'Awaiting forwarded newsletter',
+  },
+  clip: {
+    label: 'CLIPPER',
+    badgeClass: 'border-[#1E40AF] bg-white text-[#1E40AF]',
+    timestampLabel: 'Last clipped',
+    emptyLabel: 'Clipped on demand',
+  },
+};
 
 interface SourcesManagerProps {
   sources: DispatchSource[];
@@ -42,10 +85,13 @@ interface SourcesManagerProps {
   ) => Promise<DispatchActionResult<DispatchSource>>;
 }
 
-function formatLastFetched(isoDate: string | null): string {
-  if (!isoDate) return 'Pending first cron sync';
+function formatLastFetched(
+  isoDate: string | null,
+  emptyLabel = 'Pending first cron sync'
+): string {
+  if (!isoDate) return emptyLabel;
   const date = new Date(isoDate);
-  if (Number.isNaN(date.getTime())) return 'Pending first cron sync';
+  if (Number.isNaN(date.getTime())) return emptyLabel;
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -79,9 +125,7 @@ export function SourcesManager({
   const [showSyncHint, setShowSyncHint] = useState(false);
   const [busySourceId, setBusySourceId] = useState<string | null>(null);
   const [showQuickAddGuide, setShowQuickAddGuide] = useState(false);
-  const [copiedKey, setCopiedKey] = useState<'bookmarklet' | 'shortcut' | null>(
-    null
-  );
+  const [copiedKey, setCopiedKey] = useState<CopyTargetKey | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -135,10 +179,7 @@ export function SourcesManager({
     };
   }, [quickAddUrl]);
 
-  const handleCopyText = async (
-    key: 'bookmarklet' | 'shortcut',
-    value: string
-  ) => {
+  const handleCopyText = async (key: CopyTargetKey, value: string) => {
     setFeedback(null);
     let copied = false;
 
@@ -310,8 +351,8 @@ export function SourcesManager({
               <Smartphone className="w-3.5 h-3.5" />
               <span>
                 {showQuickAddGuide
-                  ? 'Hide iPad / Safari setup'
-                  : 'iPad Shortcut & Bookmarklet'}
+                  ? 'Hide capture setup'
+                  : 'Quick-Add & Paid Capture Setup'}
               </span>
             </button>
             <button
@@ -563,6 +604,116 @@ export function SourcesManager({
                 </div>
               </div>
             </div>
+
+            {/* V1.4 Paid Subscription Capture Pipelines */}
+            <div className="border-t border-[#DDD5C7] pt-4">
+              <p className="mb-3 font-display text-[10px] font-bold uppercase tracking-[0.2em] text-[#B45309]">
+                ◆ Paid Subscription Capture Pipelines (V1.4)
+              </p>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {/* Authenticated Article Clipper Bookmarklet */}
+                <div className="border border-[#1E40AF]/40 bg-white p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-[#1C1917]">
+                      <Scissors className="w-3.5 h-3.5 text-[#1E40AF]" />
+                      <span>Clip Article Bookmarklet</span>
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-[#44403C]">
+                    Save a Favorites bookmark named{' '}
+                    <strong>Clip to Dispatch</strong> with the code below.
+                    While signed into any paid magazine or newspaper (NYT,
+                    Atlantic, New Yorker, WIRED, Harper&apos;s, NYRB, Medium),
+                    tap it to extract the unlocked full text, auto-star it, and
+                    open it here ready to quote in Studio.
+                  </p>
+                  <div className="pt-1">
+                    <input
+                      type="text"
+                      readOnly
+                      value={CLIP_BOOKMARKLET_CODE}
+                      aria-label="Article Clipper bookmarklet code"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onClick={(e) => e.currentTarget.select()}
+                      className="block w-full border border-[#DDD5C7] bg-[#FAF8F5] px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyText('clipper', CLIP_BOOKMARKLET_CODE)
+                      }
+                      className="mt-2 inline-flex items-center gap-1.5 border border-[#1E40AF] bg-[#1E40AF] px-3 py-1 text-[10px] font-display uppercase tracking-wider font-bold text-[#FAF8F5] hover:bg-[#1D4ED8] cursor-pointer"
+                    >
+                      {copiedKey === 'clipper' ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Copied Clipper</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Clipper Bookmarklet</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Resend Inbound Email Webhook */}
+                <div className="border border-[#B45309]/40 bg-white p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold uppercase tracking-wider text-[#1C1917]">
+                      <Mail className="w-3.5 h-3.5 text-[#B45309]" />
+                      <span>Inbound Newsletter Webhook</span>
+                    </span>
+                  </div>
+                  <p className="leading-relaxed text-[#44403C]">
+                    Point a Resend Inbound{' '}
+                    <code className="font-mono text-[10px]">
+                      email.received
+                    </code>{' '}
+                    webhook at the endpoint below and auto-forward paid
+                    newsletters (Puck, Platformer, Off Message, Law Dork,
+                    Lenny&apos;s, Patreon) to your Resend receiving address.
+                    Only allowlisted{' '}
+                    <strong className="font-display text-[10px] uppercase">
+                      EMAIL
+                    </strong>{' '}
+                    sources below are ingested; promotional mail is ignored.
+                  </p>
+                  <div className="pt-1">
+                    <input
+                      type="text"
+                      readOnly
+                      value={RESEND_INBOUND_WEBHOOK_URL}
+                      aria-label="Resend Inbound webhook endpoint URL"
+                      onFocus={(e) => e.currentTarget.select()}
+                      onClick={(e) => e.currentTarget.select()}
+                      className="block w-full border border-[#DDD5C7] bg-[#FAF8F5] px-2.5 py-1.5 font-mono text-[11px] text-[#1C1917] focus:border-[#1E40AF] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyText('webhook', RESEND_INBOUND_WEBHOOK_URL)
+                      }
+                      className="mt-2 inline-flex items-center gap-1.5 border border-[#B45309] bg-[#F2ECE1] px-3 py-1 text-[10px] font-display uppercase tracking-wider font-bold text-[#B45309] hover:bg-[#B45309] hover:text-[#FAF8F5] cursor-pointer"
+                    >
+                      {copiedKey === 'webhook' ? (
+                        <>
+                          <Check className="w-3 h-3" />
+                          <span>Copied Webhook URL</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3 h-3" />
+                          <span>Copy Webhook URL</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </form>
@@ -588,6 +739,17 @@ export function SourcesManager({
           <ul className="divide-y divide-[#DDD5C7] border-b border-[#DDD5C7]">
             {sources.map((source) => {
               const isBusy = busySourceId === source.id;
+              const method: DispatchCaptureMethod =
+                source.capture_method ?? 'rss';
+              const meta = CAPTURE_METHOD_META[method] ?? CAPTURE_METHOD_META.rss;
+              const secondaryMeta =
+                method === 'email'
+                  ? source.inbound_sender_pattern
+                    ? `Matches: ${source.inbound_sender_pattern}`
+                    : 'Inbound newsletter source'
+                  : method === 'clip'
+                    ? 'Captured via Browser Clipper'
+                    : source.feed_url;
               return (
                 <li
                   key={source.id}
@@ -597,7 +759,7 @@ export function SourcesManager({
                 >
                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                         <a
                           href={source.site_url}
                           target="_blank"
@@ -606,6 +768,11 @@ export function SourcesManager({
                         >
                           {source.name}
                         </a>
+                        <span
+                          className={`inline-flex items-center border px-1.5 py-0.5 text-[9px] font-display font-bold tracking-[0.16em] uppercase ${meta.badgeClass}`}
+                        >
+                          {meta.label}
+                        </span>
                         {!source.is_active && (
                           <span className="text-[10px] font-display font-bold tracking-[0.14em] uppercase text-[#B45309]">
                             Paused
@@ -613,12 +780,21 @@ export function SourcesManager({
                         )}
                       </div>
 
-                      <p className="mt-1 truncate font-mono text-xs text-[#66615C]">
-                        {source.feed_url}
+                      <p
+                        className={`mt-1 truncate text-xs text-[#66615C] ${
+                          method === 'clip' ? 'font-serif italic' : 'font-mono'
+                        }`}
+                        title={secondaryMeta}
+                      >
+                        {secondaryMeta}
                       </p>
 
                       <p className="mt-1.5 text-xs font-serif text-[#78716C]">
-                        Last synced: {formatLastFetched(source.last_fetched_at)}
+                        {meta.timestampLabel}:{' '}
+                        {formatLastFetched(
+                          source.last_fetched_at,
+                          meta.emptyLabel
+                        )}
                       </p>
                     </div>
 

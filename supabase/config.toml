@@ -1,10 +1,17 @@
 # Supabase Edge Functions configuration for Personal Dispatch & Discovery Reader.
-# Both functions perform their own strict authorization check in `_shared/auth.ts`:
-# they accept either `Authorization: Bearer <CRON_SECRET>` (for pg_cron) or a
-# verified Supabase Auth user JWT (for manual sync from /dispatch).
+# Every function enforces strict authentication inside its own handler:
+# - dispatch-ingest & dispatch-digest: CRON_SECRET or verified Supabase Auth user JWT
+# - dispatch-email-ingest: Resend Svix webhook signature (RESEND_WEBHOOK_SECRET) or CRON_SECRET
+# - dispatch-clip: verified Supabase Auth user JWT or CRON_SECRET
 
 [functions.dispatch-ingest]
 verify_jwt = false
 
 [functions.dispatch-digest]
+verify_jwt = false
+
+[functions.dispatch-email-ingest]
+verify_jwt = false
+
+[functions.dispatch-clip]
 verify_jwt = false

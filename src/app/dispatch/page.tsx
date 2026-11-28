@@ -32,9 +32,11 @@ export default function DispatchReaderPage() {
       loading={dispatch.loading}
       refreshing={dispatch.refreshing}
       syncing={dispatch.syncing}
+      clipping={dispatch.clipping}
       loadError={dispatch.loadError}
       onRefresh={dispatch.refresh}
       onSyncFeedsNow={dispatch.syncFeedsNow}
+      onClipArticle={dispatch.clipArticle}
       onSignOut={signOut}
       onToggleStar={dispatch.toggleStar}
       onAddSource={dispatch.addSource}

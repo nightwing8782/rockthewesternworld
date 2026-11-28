@@ -19,6 +19,7 @@ import {
   normalizeHttpUrl,
 } from '../utils/feedDiscovery';
 import { createStudioDraftFromDispatchPost } from '../utils/studioDraft';
+import type { ClipArticlePayload, ClipArticleResult } from '../utils/clipper';
 
 export type DispatchActionResult<T = undefined> =
   | { ok: true; data: T }
@@ -630,6 +631,75 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     [userId, loadAll]
   );
 
+  const [clipping, setClipping] = useState<boolean>(false);
+
+  const clipArticle = useCallback(
+    async (
+      payload: ClipArticlePayload
+    ): Promise<DispatchActionResult<ClipArticleResult>> => {
+      if (!userId) {
+        return {
+          ok: false,
+          error: 'Sign in with your Studio credentials to save clipped articles.',
+        };
+      }
+
+      setClipping(true);
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase.functions.invoke(
+          'dispatch-clip',
+          {
+            body: payload,
+          }
+        );
+
+        if (error) {
+          return {
+            ok: false,
+            error:
+              error.message ||
+              'Could not reach the dispatch-clip Supabase Edge Function.',
+          };
+        }
+
+        if (!data || data.ok === false) {
+          return {
+            ok: false,
+            error: String(
+              data?.error || 'Failed to save clipped article to Dispatch.'
+            ),
+          };
+        }
+
+        await loadAll(true);
+
+        return {
+          ok: true,
+          data: {
+            postId: String(data.postId),
+            sourceId: String(data.sourceId ?? ''),
+            sourceName: String(data.sourceName ?? 'Clipped Article'),
+            title: String(data.title ?? payload.title ?? payload.url),
+            url: String(data.url ?? payload.url),
+            updatedExisting: Boolean(data.updatedExisting),
+          },
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed invoking dispatch-clip Edge Function.',
+        };
+      } finally {
+        setClipping(false);
+      }
+    },
+    [userId, loadAll]
+  );
+
   return {
     sources,
     posts,
@@ -637,9 +707,11 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     loading,
     refreshing,
     syncing,
+    clipping,
     loadError,
     refresh: () => loadAll(true),
     syncFeedsNow,
+    clipArticle,
     toggleStar,
     addSource,
     updateSourceAlertMode,
