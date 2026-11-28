@@ -292,14 +292,27 @@ export function DispatchShell({
   );
 
   const filterableSources = useMemo(() => {
-    if (typeFilter === 'social') {
-      return sources.filter((s) => s.source_type === 'social');
-    }
-    if (typeFilter === 'editorial') {
-      return sources.filter((s) => s.source_type !== 'social');
-    }
-    return sources;
+    const base =
+      typeFilter === 'social'
+        ? sources.filter((s) => s.source_type === 'social')
+        : typeFilter === 'editorial'
+          ? sources.filter((s) => s.source_type !== 'social')
+          : sources;
+    return [...base].sort((a, b) => a.name.localeCompare(b.name));
   }, [sources, typeFilter]);
+
+  const editorialRailSources = useMemo(
+    () => filterableSources.filter((s) => s.source_type !== 'social'),
+    [filterableSources]
+  );
+
+  const socialRailSources = useMemo(
+    () => filterableSources.filter((s) => s.source_type === 'social'),
+    [filterableSources]
+  );
+
+  const showLeftWritersRail =
+    activeTab === 'feed' && !loading && sources.length > 1;
 
   const visiblePosts = useMemo(() => {
     let list = posts;
@@ -443,7 +456,11 @@ export function DispatchShell({
     <div className="min-h-screen bg-[#FAF8F5] text-[#242120] font-reading selection:bg-[#1E40AF] selection:text-white">
       {/* Top Art Deco Utility Bar */}
       <div className="border-b border-[#DDD5C7] bg-[#FAF8F5]/95 backdrop-blur-xs sticky top-0 z-30">
-        <div className="mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-3 px-5 py-2.5 sm:px-8">
+        <div
+          className={`mx-auto flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 sm:px-8 ${
+            showLeftWritersRail ? 'max-w-5xl' : 'max-w-4xl'
+          }`}
+        >
           <div className="flex items-center gap-3">
             <Link
               href="/"
@@ -504,8 +521,12 @@ export function DispatchShell({
         </div>
       </div>
 
-      {/* Main Single-Column Editorial Container */}
-      <div className="mx-auto w-full max-w-3xl px-5 pb-24 pt-8 sm:px-8 sm:pt-12">
+      {/* Main Editorial Container (widens cleanly on desktop for sticky left Writers rail) */}
+      <div
+        className={`mx-auto w-full px-5 pb-24 pt-8 sm:px-8 sm:pt-12 ${
+          showLeftWritersRail ? 'max-w-3xl lg:max-w-5xl' : 'max-w-3xl'
+        }`}
+      >
         {/* High-Contrast Art Deco Masthead */}
         <header className="deco-double-border py-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
@@ -623,10 +644,110 @@ export function DispatchShell({
                       ? 'Starred articles'
                       : 'Chronological dispatch feed'
                   }
+                  className={
+                    showLeftWritersRail
+                      ? 'lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-10 lg:items-start'
+                      : undefined
+                  }
                 >
-                  {/* Quiet Unread / All + Content Type bar & writer filter on Dispatch Feed */}
+                  {/* Sticky Left Writers & Voices Rail (Desktop / iPad Landscape) */}
+                  {showLeftWritersRail && (
+                    <aside
+                      aria-label="Filter by writer or voice"
+                      className="hidden lg:block lg:sticky lg:top-20 border-r border-[#DDD5C7] pr-5"
+                    >
+                      <div className="border-b-2 border-[#1C1917] pb-2">
+                        <h2 className="text-[11px] font-display font-bold uppercase tracking-[0.18em] text-[#1C1917]">
+                          ◆ {typeFilter === 'social' ? 'Social Voices' : 'Writers & Voices'}
+                        </h2>
+                      </div>
+
+                      <nav className="mt-3 max-h-[calc(100vh-11rem)] overflow-y-auto space-y-4 pr-1">
+                        <div>
+                          <button
+                            id="filter-source-all"
+                            type="button"
+                            onClick={() => setSelectedSourceId('all')}
+                            className={`w-full text-left px-2.5 py-1.5 text-xs font-serif transition-colors cursor-pointer ${
+                              selectedSourceId === 'all'
+                                ? 'border-l-2 border-[#B45309] bg-[#F2ECE1]/80 font-bold text-[#1C1917]'
+                                : 'border-l-2 border-transparent text-[#57534E] hover:bg-[#F2ECE1]/40 hover:text-[#1C1917]'
+                            }`}
+                          >
+                            {typeFilter === 'social'
+                              ? 'All Social VIPs'
+                              : typeFilter === 'editorial'
+                                ? 'All Essays & Newsletters'
+                                : 'All Writers'}
+                          </button>
+                        </div>
+
+                        {editorialRailSources.length > 0 && (
+                          <div>
+                            {typeFilter === 'all' && (
+                              <p className="mb-1.5 px-2.5 text-[9px] font-display font-bold uppercase tracking-[0.18em] text-[#B45309]">
+                                Essays &amp; Newsletters
+                              </p>
+                            )}
+                            <ul className="space-y-0.5">
+                              {editorialRailSources.map((src) => (
+                                <li key={src.id}>
+                                  <button
+                                    id={`filter-source-${src.id}`}
+                                    type="button"
+                                    onClick={() => setSelectedSourceId(src.id)}
+                                    title={src.name}
+                                    className={`w-full truncate text-left px-2.5 py-1.5 text-xs font-serif transition-colors cursor-pointer ${
+                                      selectedSourceId === src.id
+                                        ? 'border-l-2 border-[#B45309] bg-[#F2ECE1]/80 font-bold text-[#1C1917]'
+                                        : 'border-l-2 border-transparent text-[#57534E] hover:bg-[#F2ECE1]/40 hover:text-[#1C1917]'
+                                    }`}
+                                  >
+                                    {src.name}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {socialRailSources.length > 0 && (
+                          <div>
+                            {typeFilter === 'all' && (
+                              <p className="mb-1.5 px-2.5 text-[9px] font-display font-bold uppercase tracking-[0.18em] text-[#1E40AF]">
+                                Social Voices
+                              </p>
+                            )}
+                            <ul className="space-y-0.5">
+                              {socialRailSources.map((src) => (
+                                <li key={src.id}>
+                                  <button
+                                    id={`filter-source-${src.id}`}
+                                    type="button"
+                                    onClick={() => setSelectedSourceId(src.id)}
+                                    title={src.name}
+                                    className={`w-full truncate text-left px-2.5 py-1.5 text-xs font-serif transition-colors cursor-pointer ${
+                                      selectedSourceId === src.id
+                                        ? 'border-l-2 border-[#1E40AF] bg-[#F2ECE1]/80 font-bold text-[#1C1917]'
+                                        : 'border-l-2 border-transparent text-[#57534E] hover:bg-[#F2ECE1]/40 hover:text-[#1C1917]'
+                                    }`}
+                                  >
+                                    {src.name}
+                                  </button>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </nav>
+                    </aside>
+                  )}
+
+                  {/* Main Reading Column */}
+                  <div className="min-w-0">
+                  {/* Quiet Unread / All + Content Type bar on Dispatch Feed */}
                   {activeTab === 'feed' && (
-                    <div className="mb-6 space-y-3 border-b border-[#DDD5C7] pb-3">
+                    <div className="mb-6 border-b border-[#DDD5C7] pb-3">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2.5">
                           <div
@@ -711,6 +832,43 @@ export function DispatchShell({
                               Social
                             </button>
                           </div>
+
+                          {/* Compact writer dropdown on mobile / portrait tablets */}
+                          {filterableSources.length > 1 && (
+                            <select
+                              id="filter-source-mobile-select"
+                              aria-label="Filter by writer"
+                              value={selectedSourceId}
+                              onChange={(e) =>
+                                setSelectedSourceId(e.target.value)
+                              }
+                              className="lg:hidden border border-[#DDD5C7] bg-white px-2.5 py-1 text-xs font-serif text-[#1C1917] focus:border-[#1E40AF] focus:outline-none max-w-[200px]"
+                            >
+                              <option value="all">
+                                {typeFilter === 'social'
+                                  ? 'All Social VIPs'
+                                  : 'All Writers'}
+                              </option>
+                              {editorialRailSources.length > 0 && (
+                                <optgroup label="Essays & Newsletters">
+                                  {editorialRailSources.map((src) => (
+                                    <option key={src.id} value={src.id}>
+                                      {src.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              {socialRailSources.length > 0 && (
+                                <optgroup label="Social Voices">
+                                  {socialRailSources.map((src) => (
+                                    <option key={src.id} value={src.id}>
+                                      {src.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                            </select>
+                          )}
                         </div>
 
                         {readFilter === 'unread' && visiblePosts.length > 0 && (
@@ -728,40 +886,6 @@ export function DispatchShell({
                           </button>
                         )}
                       </div>
-
-                      {filterableSources.length > 1 && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-serif">
-                          <button
-                            id="filter-source-all"
-                            type="button"
-                            onClick={() => setSelectedSourceId('all')}
-                            className={`cursor-pointer transition-colors ${
-                              selectedSourceId === 'all'
-                                ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
-                                : 'text-[#66615C] hover:text-[#1C1917]'
-                            }`}
-                          >
-                            {typeFilter === 'social'
-                              ? 'All Social VIPs'
-                              : 'All Writers'}
-                          </button>
-                          {filterableSources.map((src) => (
-                            <button
-                              key={src.id}
-                              id={`filter-source-${src.id}`}
-                              type="button"
-                              onClick={() => setSelectedSourceId(src.id)}
-                              className={`cursor-pointer transition-colors ${
-                                selectedSourceId === src.id
-                                  ? 'font-bold text-[#1C1917] underline decoration-[#B45309] underline-offset-4'
-                                  : 'text-[#66615C] hover:text-[#1C1917]'
-                              }`}
-                            >
-                              {src.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -1133,6 +1257,7 @@ export function DispatchShell({
                       })}
                     </ol>
                   )}
+                  </div>
                 </section>
               )}
 
