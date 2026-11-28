@@ -39,9 +39,9 @@
 * Add a `source_type` field (`'blog' | 'newsletter' | 'social'`) to `dispatch_sources` so short-form updates can be filtered separately from long-form essays (`All Types | Essays | Social`).
 * Native Bluesky `/rss` auto-discovery, `@`-reply filtering on Bluesky and Threads/X RSS bridges, clean short editorial title generation, and a dedicated **"Social Dispatches"** section at the bottom of the morning digest.
 
-### V2.0 — Semantic "More Like This" Discovery
-* Store `pgvector` embeddings for starred posts in `dispatch_posts`.
-* Periodically score candidate essays from indie RSS directories by cosine similarity to surface weekly wildcard reads matching the voice of *GraphiContent* and *The World That's Coming*.
+### V2.0 — Semantic "More Like This" Discovery *(Shipped)*
+* Store 384-dimensional `pgvector` embeddings (`Supabase.ai.Session('gte-small')`, zero external API keys) on `dispatch_posts` with an HNSW cosine index and `match_similar_dispatch_posts` RPC for in-archive **"More Like This"** recommendations inside `ArticleReaderModal`.
+* Weekly Sunday `pg_cron` sweep + on-demand **"Find Wildcard Reads"** (`supabase/functions/dispatch-semantic`) scoring candidate essays from curated indie RSS directories (*Bear Blog Discover*, *ooh.directory*, *Aeon*, *Longreads*, *The Marginalian*, *The Comics Journal*, *The Public Domain Review*) into `dispatch_wildcards` on Discovery Radar.
 
 ---
 

@@ -12,6 +12,8 @@ export type DispatchSourceType = 'blog' | 'newsletter' | 'social';
 
 export type DispatchDiscoveryStatus = 'pending' | 'subscribed' | 'dismissed';
 
+export type DispatchWildcardStatus = 'pending' | 'saved' | 'dismissed';
+
 export type DispatchJson =
   | string
   | number
@@ -170,6 +172,66 @@ export interface DispatchCandidateUpdate {
 }
 
 /**
+ * Row model for `public.dispatch_wildcards` (V2.0 Semantic Wildcard Reads).
+ */
+export interface DispatchWildcard {
+  id: string;
+  url: string;
+  domain: string;
+  site_url: string;
+  title: string;
+  author: string | null;
+  summary: string | null;
+  published_at: string;
+  directory_name: string;
+  similarity_score: number;
+  matched_post_id: string | null;
+  matched_post_title: string | null;
+  matched_source_name: string | null;
+  status: DispatchWildcardStatus;
+  discovered_at: string;
+  created_at: string;
+}
+
+export interface DispatchWildcardInsert {
+  id?: string;
+  url: string;
+  domain: string;
+  site_url: string;
+  title: string;
+  author?: string | null;
+  summary?: string | null;
+  published_at?: string;
+  directory_name: string;
+  similarity_score?: number;
+  matched_post_id?: string | null;
+  matched_post_title?: string | null;
+  matched_source_name?: string | null;
+  status?: DispatchWildcardStatus;
+  discovered_at?: string;
+  created_at?: string;
+}
+
+export interface DispatchWildcardUpdate {
+  id?: string;
+  url?: string;
+  domain?: string;
+  site_url?: string;
+  title?: string;
+  author?: string | null;
+  summary?: string | null;
+  published_at?: string;
+  directory_name?: string;
+  similarity_score?: number;
+  matched_post_id?: string | null;
+  matched_post_title?: string | null;
+  matched_source_name?: string | null;
+  status?: DispatchWildcardStatus;
+  discovered_at?: string;
+  created_at?: string;
+}
+
+/**
  * UI view models for the Art Deco Dispatch Reader components.
  */
 export interface DispatchReaderPost {
@@ -198,6 +260,45 @@ export interface DispatchRadarCandidateItem {
   lastSeenAt: string;
   foundViaSourceName: string | null;
   foundViaSourceUrl: string | null;
+}
+
+export interface DispatchWildcardItem {
+  id: string;
+  url: string;
+  domain: string;
+  siteUrl: string;
+  title: string;
+  author: string | null;
+  summary: string | null;
+  publishedAt: string;
+  directoryName: string;
+  similarityScore: number;
+  matchedPostId: string | null;
+  matchedPostTitle: string | null;
+  matchedSourceName: string | null;
+  discoveredAt: string;
+}
+
+export interface DispatchSimilarPostItem {
+  id: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  url: string;
+  author: string | null;
+  publishedAt: string;
+  summary: string | null;
+  similarity: number;
+}
+
+export interface SemanticDiscoverySummary {
+  postsEmbedded: number;
+  tasteProfileSize: number;
+  tasteSourceMode: string;
+  directoriesScanned: number;
+  candidatesScored: number;
+  wildcardsUpserted: number;
+  note?: string;
 }
 
 type TableRecord<T> = { [K in keyof T]: T[K] };
@@ -243,12 +344,42 @@ export interface DispatchDatabase {
           },
         ];
       };
+      dispatch_wildcards: {
+        Row: TableRecord<DispatchWildcard>;
+        Insert: TableRecord<DispatchWildcardInsert>;
+        Update: TableRecord<DispatchWildcardUpdate>;
+        Relationships: [
+          {
+            foreignKeyName: 'dispatch_wildcards_matched_post_id_fkey';
+            columns: ['matched_post_id'];
+            isOneToOne: false;
+            referencedRelation: 'dispatch_posts';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
     };
     Views: {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      match_similar_dispatch_posts: {
+        Args: {
+          target_post_id: string;
+          match_count?: number;
+        };
+        Returns: Array<{
+          id: string;
+          source_id: string;
+          source_name: string;
+          title: string;
+          url: string;
+          author: string | null;
+          published_at: string;
+          summary: string | null;
+          similarity: number;
+        }>;
+      };
     };
     Enums: {
       [_ in never]: never;

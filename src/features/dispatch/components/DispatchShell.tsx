@@ -20,8 +20,11 @@ import type {
   DispatchAlertMode,
   DispatchRadarCandidateItem,
   DispatchReaderPost,
+  DispatchSimilarPostItem,
   DispatchSource,
   DispatchSourceType,
+  DispatchWildcardItem,
+  SemanticDiscoverySummary,
 } from '@/types/dispatch';
 import type { DispatchActionResult } from '../hooks/useDispatchData';
 import {
@@ -42,10 +45,12 @@ interface DispatchShellProps {
   posts: DispatchReaderPost[];
   sources: DispatchSource[];
   candidates: DispatchRadarCandidateItem[];
+  wildcards: DispatchWildcardItem[];
   loading: boolean;
   refreshing: boolean;
   syncing: boolean;
   clipping: boolean;
+  discoveringWildcards: boolean;
   loadError: string | null;
   onRefresh: () => void;
   onSyncFeedsNow: (options?: { scanBlogrolls?: boolean }) => Promise<
@@ -59,6 +64,9 @@ interface DispatchShellProps {
   onClipArticle: (
     payload: ClipArticlePayload
   ) => Promise<DispatchActionResult<ClipArticleResult>>;
+  onRunSemanticDiscovery: () => Promise<
+    DispatchActionResult<SemanticDiscoverySummary>
+  >;
   onSignOut: () => Promise<void>;
   onToggleStar: (
     postId: string,
@@ -106,6 +114,18 @@ interface DispatchShellProps {
   onDismissCandidate: (
     candidateId: string
   ) => Promise<DispatchActionResult<{ id: string }>>;
+  onPromoteWildcard: (
+    wildcard: DispatchWildcardItem,
+    manualFeedUrl?: string
+  ) => Promise<
+    DispatchActionResult<{ source: DispatchSource }> & {
+      needsManualFeed?: boolean;
+    }
+  >;
+  onDismissWildcard: (
+    wildcardId: string
+  ) => Promise<DispatchActionResult<{ id: string }>>;
+  onFindSimilarPosts: (postId: string) => Promise<DispatchSimilarPostItem[]>;
   onSendToStudioDraft: (
     post: DispatchReaderPost,
     options?: { selectedQuote?: string | null }
@@ -146,14 +166,17 @@ export function DispatchShell({
   posts,
   sources,
   candidates,
+  wildcards,
   loading,
   refreshing,
   syncing,
   clipping,
+  discoveringWildcards,
   loadError,
   onRefresh,
   onSyncFeedsNow,
   onClipArticle,
+  onRunSemanticDiscovery,
   onSignOut,
   onToggleStar,
   onToggleRead,
@@ -165,6 +188,9 @@ export function DispatchShell({
   onRemoveSource,
   onPromoteCandidate,
   onDismissCandidate,
+  onPromoteWildcard,
+  onDismissWildcard,
+  onFindSimilarPosts,
   onSendToStudioDraft,
 }: DispatchShellProps) {
   const router = useRouter();
@@ -406,6 +432,17 @@ export function DispatchShell({
     setActivePostId(post.id);
     if (!post.isRead) {
       void handleToggleRead(post.id, true);
+    }
+  };
+
+  const handleOpenPostById = (postId: string, fallbackUrl?: string) => {
+    const matched = posts.find((p) => p.id === postId);
+    if (matched) {
+      handleOpenPost(matched);
+      return;
+    }
+    if (fallbackUrl && typeof window !== 'undefined') {
+      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
@@ -1291,12 +1328,18 @@ export function DispatchShell({
               {activeTab === 'radar' && (
                 <DiscoveryRadar
                   candidates={candidates}
+                  wildcards={wildcards}
                   syncing={syncing}
+                  discoveringWildcards={discoveringWildcards}
                   onScanBlogrolls={() =>
                     onSyncFeedsNow({ scanBlogrolls: true })
                   }
+                  onRunSemanticDiscovery={onRunSemanticDiscovery}
                   onPromote={onPromoteCandidate}
                   onDismiss={onDismissCandidate}
+                  onPromoteWildcard={onPromoteWildcard}
+                  onDismissWildcard={onDismissWildcard}
+                  onOpenPostById={(postId) => handleOpenPostById(postId)}
                 />
               )}
             </>
@@ -1321,6 +1364,8 @@ export function DispatchShell({
         onToggleStar={handleToggleStar}
         onToggleRead={handleToggleRead}
         onSendToStudioDraft={handleSendToStudioDraft}
+        onFindSimilarPosts={onFindSimilarPosts}
+        onOpenPostById={handleOpenPostById}
         onClose={() => setActivePostId(null)}
       />
     </div>

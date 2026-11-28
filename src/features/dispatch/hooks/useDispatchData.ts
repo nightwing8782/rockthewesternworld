@@ -10,8 +10,12 @@ import type {
   DispatchPost,
   DispatchRadarCandidateItem,
   DispatchReaderPost,
+  DispatchSimilarPostItem,
   DispatchSource,
   DispatchSourceType,
+  DispatchWildcard,
+  DispatchWildcardItem,
+  SemanticDiscoverySummary,
 } from '@/types/dispatch';
 import {
   deriveSiteHomeUrl,
@@ -35,30 +39,41 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
   const [sources, setSources] = useState<DispatchSource[]>([]);
   const [posts, setPosts] = useState<DispatchReaderPost[]>([]);
   const [candidates, setCandidates] = useState<DispatchRadarCandidateItem[]>([]);
+  const [wildcards, setWildcards] = useState<DispatchWildcardItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchDispatchSnapshot = useCallback(async () => {
     const supabase = createClient();
-    const [sourcesRes, postsRes, candidatesRes] = await Promise.all([
-      supabase
-        .from('dispatch_sources')
-        .select('*')
-        .order('created_at', { ascending: true }),
-      supabase
-        .from('dispatch_posts')
-        .select('*')
-        .order('published_at', { ascending: false })
-        .limit(150),
-      supabase
-        .from('dispatch_candidates')
-        .select('*')
-        .eq('status', 'pending')
-        .order('mention_count', { ascending: false })
-        .order('last_seen_at', { ascending: false })
-        .limit(50),
-    ]);
+    const [sourcesRes, postsRes, candidatesRes, wildcardsRes] =
+      await Promise.all([
+        supabase
+          .from('dispatch_sources')
+          .select('*')
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('dispatch_posts')
+          .select(
+            'id, source_id, guid, title, url, author, published_at, summary, content_html, outbound_links, is_emailed, is_starred, is_read, created_at'
+          )
+          .order('published_at', { ascending: false })
+          .limit(150),
+        supabase
+          .from('dispatch_candidates')
+          .select('*')
+          .eq('status', 'pending')
+          .order('mention_count', { ascending: false })
+          .order('last_seen_at', { ascending: false })
+          .limit(50),
+        supabase
+          .from('dispatch_wildcards')
+          .select('*')
+          .eq('status', 'pending')
+          .order('similarity_score', { ascending: false })
+          .order('discovered_at', { ascending: false })
+          .limit(20),
+      ]);
 
     if (sourcesRes.error) throw new Error(sourcesRes.error.message);
     if (postsRes.error) throw new Error(postsRes.error.message);
@@ -114,7 +129,27 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       };
     });
 
-    return { loadedSources, loadedPosts, loadedCandidates };
+    // Gracefully degrade if V2.0 SQL migration has not been applied yet
+    const loadedWildcards: DispatchWildcardItem[] = wildcardsRes.error
+      ? []
+      : ((wildcardsRes.data ?? []) as DispatchWildcard[]).map((wildcard) => ({
+          id: wildcard.id,
+          url: wildcard.url,
+          domain: wildcard.domain,
+          siteUrl: wildcard.site_url,
+          title: wildcard.title,
+          author: wildcard.author,
+          summary: wildcard.summary,
+          publishedAt: wildcard.published_at,
+          directoryName: wildcard.directory_name,
+          similarityScore: Number(wildcard.similarity_score ?? 0),
+          matchedPostId: wildcard.matched_post_id,
+          matchedPostTitle: wildcard.matched_post_title,
+          matchedSourceName: wildcard.matched_source_name,
+          discoveredAt: wildcard.discovered_at,
+        }));
+
+    return { loadedSources, loadedPosts, loadedCandidates, loadedWildcards };
   }, []);
 
   const loadAll = useCallback(
@@ -128,11 +163,16 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
       setLoadError(null);
 
       try {
-        const { loadedSources, loadedPosts, loadedCandidates } =
-          await fetchDispatchSnapshot();
+        const {
+          loadedSources,
+          loadedPosts,
+          loadedCandidates,
+          loadedWildcards,
+        } = await fetchDispatchSnapshot();
         setSources(loadedSources);
         setPosts(loadedPosts);
         setCandidates(loadedCandidates);
+        setWildcards(loadedWildcards);
       } catch (err) {
         const message =
           err instanceof Error
@@ -152,13 +192,16 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     let cancelled = false;
 
     fetchDispatchSnapshot()
-      .then(({ loadedSources, loadedPosts, loadedCandidates }) => {
-        if (cancelled) return;
-        setSources(loadedSources);
-        setPosts(loadedPosts);
-        setCandidates(loadedCandidates);
-        setLoadError(null);
-      })
+      .then(
+        ({ loadedSources, loadedPosts, loadedCandidates, loadedWildcards }) => {
+          if (cancelled) return;
+          setSources(loadedSources);
+          setPosts(loadedPosts);
+          setCandidates(loadedCandidates);
+          setWildcards(loadedWildcards);
+          setLoadError(null);
+        }
+      )
       .catch((err) => {
         if (cancelled) return;
         const message =
@@ -982,18 +1025,242 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     [userId, loadAll]
   );
 
+  const [discoveringWildcards, setDiscoveringWildcards] =
+    useState<boolean>(false);
+
+  const runSemanticDiscovery = useCallback(async (): Promise<
+    DispatchActionResult<SemanticDiscoverySummary>
+  > => {
+    if (!userId) {
+      return {
+        ok: false,
+        error: 'Sign in with your Studio credentials to run semantic discovery.',
+      };
+    }
+
+    setDiscoveringWildcards(true);
+    try {
+      const supabase = createClient();
+      const { data, error } = await supabase.functions.invoke(
+        'dispatch-semantic',
+        { body: {} }
+      );
+
+      if (error) {
+        return {
+          ok: false,
+          error:
+            error.message ||
+            'Could not reach the dispatch-semantic Supabase Edge Function.',
+        };
+      }
+
+      if (data && data.ok === false && data.error) {
+        return { ok: false, error: String(data.error) };
+      }
+
+      await loadAll(true);
+
+      return {
+        ok: true,
+        data: {
+          postsEmbedded: Number(data?.postsEmbedded ?? 0),
+          tasteProfileSize: Number(data?.tasteProfileSize ?? 0),
+          tasteSourceMode: String(data?.tasteSourceMode ?? 'starred'),
+          directoriesScanned: Number(data?.directoriesScanned ?? 0),
+          candidatesScored: Number(data?.candidatesScored ?? 0),
+          wildcardsUpserted: Number(data?.wildcardsUpserted ?? 0),
+          note: typeof data?.note === 'string' ? data.note : undefined,
+        },
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Failed invoking dispatch-semantic Edge Function.',
+      };
+    } finally {
+      setDiscoveringWildcards(false);
+    }
+  }, [userId, loadAll]);
+
+  const promoteWildcard = useCallback(
+    async (
+      wildcard: DispatchWildcardItem,
+      manualFeedUrl?: string
+    ): Promise<
+      DispatchActionResult<{ source: DispatchSource }> & {
+        needsManualFeed?: boolean;
+      }
+    > => {
+      const siteUrl = wildcard.siteUrl || `https://${wildcard.domain}/`;
+      let feedUrl: string | null = manualFeedUrl?.trim()
+        ? normalizeHttpUrl(manualFeedUrl)
+        : null;
+      let siteTitle: string | null = null;
+
+      if (manualFeedUrl?.trim() && !feedUrl) {
+        return {
+          ok: false,
+          error: 'Please enter a valid http(s) RSS/Atom feed URL.',
+          needsManualFeed: true,
+        };
+      }
+
+      if (!feedUrl) {
+        const discovered = await discoverFeedInBrowser(siteUrl);
+        feedUrl = discovered.feedUrl;
+        siteTitle = discovered.siteTitle;
+      }
+
+      if (!feedUrl) {
+        return {
+          ok: false,
+          error: `Could not auto-detect an RSS/Atom feed on ${wildcard.domain}. Paste the direct feed URL below to complete promotion.`,
+          needsManualFeed: true,
+        };
+      }
+
+      const name = siteTitle || wildcard.domain;
+
+      try {
+        const supabase = createClient();
+        const { data: insertedSource, error: insertError } = await supabase
+          .from('dispatch_sources')
+          .insert({
+            name,
+            site_url: siteUrl,
+            feed_url: feedUrl,
+            alert_mode: 'daily_digest',
+            source_type: inferSourceType(siteUrl, feedUrl),
+            is_active: true,
+          })
+          .select('*')
+          .single();
+
+        if (insertError) {
+          if (insertError.code === '23505') {
+            return {
+              ok: false,
+              error: `${name} is already in your VIP Sources.`,
+            };
+          }
+          return { ok: false, error: insertError.message };
+        }
+
+        await Promise.all([
+          supabase
+            .from('dispatch_wildcards')
+            .update({ status: 'saved' })
+            .eq('domain', wildcard.domain),
+          supabase
+            .from('dispatch_candidates')
+            .update({ status: 'subscribed' })
+            .eq('domain', wildcard.domain),
+        ]);
+
+        const source = insertedSource as DispatchSource;
+        setSources((prev) => [...prev, source]);
+        setWildcards((prev) => prev.filter((w) => w.domain !== wildcard.domain));
+        setCandidates((prev) => prev.filter((c) => c.domain !== wildcard.domain));
+
+        return { ok: true, data: { source } };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to promote wildcard source.',
+        };
+      }
+    },
+    []
+  );
+
+  const dismissWildcard = useCallback(
+    async (
+      wildcardId: string
+    ): Promise<DispatchActionResult<{ id: string }>> => {
+      try {
+        const supabase = createClient();
+        const { error } = await supabase
+          .from('dispatch_wildcards')
+          .update({ status: 'dismissed' })
+          .eq('id', wildcardId);
+
+        if (error) {
+          return { ok: false, error: error.message };
+        }
+
+        setWildcards((prev) => prev.filter((w) => w.id !== wildcardId));
+        return { ok: true, data: { id: wildcardId } };
+      } catch (err) {
+        return {
+          ok: false,
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Failed to dismiss wildcard.',
+        };
+      }
+    },
+    []
+  );
+
+  const findSimilarPosts = useCallback(
+    async (postId: string): Promise<DispatchSimilarPostItem[]> => {
+      try {
+        const supabase = createClient();
+        const { data, error } = await supabase.rpc(
+          'match_similar_dispatch_posts',
+          {
+            target_post_id: postId,
+            match_count: 4,
+          }
+        );
+
+        if (error || !Array.isArray(data)) {
+          return [];
+        }
+
+        return data
+          .map((row: Record<string, unknown>) => ({
+            id: String(row.id ?? ''),
+            sourceId: String(row.source_id ?? ''),
+            sourceName: String(row.source_name ?? 'VIP Source'),
+            title: String(row.title ?? 'Untitled Dispatch'),
+            url: String(row.url ?? ''),
+            author: typeof row.author === 'string' ? row.author : null,
+            publishedAt: String(row.published_at ?? ''),
+            summary: typeof row.summary === 'string' ? row.summary : null,
+            similarity: Number(row.similarity ?? 0),
+          }))
+          .filter((item) => item.id && item.similarity >= 0.45);
+      } catch {
+        return [];
+      }
+    },
+    []
+  );
+
   return {
     sources,
     posts,
     candidates,
+    wildcards,
     loading,
     refreshing,
     syncing,
     clipping,
+    discoveringWildcards,
     loadError,
     refresh: () => loadAll(true),
     syncFeedsNow,
     clipArticle,
+    runSemanticDiscovery,
     toggleStar,
     toggleRead,
     markManyRead,
@@ -1004,6 +1271,9 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     removeSource,
     promoteCandidate,
     dismissCandidate,
+    promoteWildcard,
+    dismissWildcard,
+    findSimilarPosts,
     sendToStudioDraft,
   };
 }

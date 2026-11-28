@@ -3,6 +3,7 @@
 # - dispatch-ingest & dispatch-digest: CRON_SECRET or verified Supabase Auth user JWT
 # - dispatch-email-ingest: Resend Svix webhook signature (RESEND_WEBHOOK_SECRET) or CRON_SECRET
 # - dispatch-clip: verified Supabase Auth user JWT or CRON_SECRET
+# - dispatch-semantic: verified Supabase Auth user JWT or CRON_SECRET
 
 [functions.dispatch-ingest]
 verify_jwt = false
@@ -14,4 +15,7 @@ verify_jwt = false
 verify_jwt = false
 
 [functions.dispatch-clip]
+verify_jwt = false
+
+[functions.dispatch-semantic]
 verify_jwt = false

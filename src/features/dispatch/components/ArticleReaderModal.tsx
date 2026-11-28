@@ -2,7 +2,11 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, ExternalLink, Feather, Mail, Quote, Star, X } from 'lucide-react';
-import type { DispatchOutboundLink, DispatchReaderPost } from '@/types/dispatch';
+import type {
+  DispatchOutboundLink,
+  DispatchReaderPost,
+  DispatchSimilarPostItem,
+} from '@/types/dispatch';
 import { readBrowserSelection } from '../utils/studioDraft';
 import { deriveReadableUrlTitle } from '../utils/linkFormatting';
 
@@ -19,6 +23,8 @@ interface ArticleReaderModalProps {
     post: DispatchReaderPost,
     selectedQuote?: string | null
   ) => void;
+  onFindSimilarPosts?: (postId: string) => Promise<DispatchSimilarPostItem[]>;
+  onOpenPostById?: (postId: string, fallbackUrl?: string) => void;
   onClose: () => void;
 }
 
@@ -87,13 +93,22 @@ export function ArticleReaderModal({
   onToggleStar,
   onToggleRead,
   onSendToStudioDraft,
+  onFindSimilarPosts,
+  onOpenPostById,
   onClose,
 }: ArticleReaderModalProps) {
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const [selectedPassage, setSelectedPassage] = useState<string | null>(null);
+  const [similarState, setSimilarState] = useState<{
+    postId: string;
+    items: DispatchSimilarPostItem[];
+  } | null>(null);
 
   useEffect(() => {
     if (!post) return;
+
+    backdropRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
@@ -119,7 +134,32 @@ export function ArticleReaderModal({
     };
   }, [post, onClose]);
 
+  useEffect(() => {
+    if (!post || !onFindSimilarPosts) return;
+    let cancelled = false;
+    const targetId = post.id;
+
+    onFindSimilarPosts(targetId)
+      .then((items) => {
+        if (!cancelled) {
+          setSimilarState({ postId: targetId, items });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSimilarState({ postId: targetId, items: [] });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [post, onFindSimilarPosts]);
+
   if (!post) return null;
+
+  const similarPosts =
+    similarState?.postId === post.id ? similarState.items : [];
 
   const handleSendClick = () => {
     const liveSelection =
@@ -129,6 +169,7 @@ export function ArticleReaderModal({
 
   return (
     <div
+      ref={backdropRef}
       id="article-reader-backdrop"
       role="dialog"
       aria-modal="true"
@@ -340,6 +381,67 @@ export function ArticleReaderModal({
                           Linked as “{link.anchor_text}”
                         </p>
                       ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+
+          {similarPosts.length > 0 && (
+            <section
+              aria-label="More Like This in Your Archive"
+              className="mt-10 border border-[#DDD5C7] border-t-2 border-t-[#1E40AF] bg-[#FAF8F5] p-5"
+            >
+              <h3 className="text-[11px] font-display font-bold tracking-[0.18em] uppercase text-[#1E40AF]">
+                ◆ More Like This in Your Archive
+              </h3>
+              <ul className="mt-4 divide-y divide-[#DDD5C7]/80">
+                {similarPosts.map((item) => {
+                  const pct = Math.round(
+                    Math.max(0, Math.min(1, item.similarity)) * 100
+                  );
+                  return (
+                    <li
+                      key={item.id}
+                      className="py-3 first:pt-0 last:pb-0 text-sm font-serif text-[#292524]"
+                    >
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        {onOpenPostById ? (
+                          <button
+                            type="button"
+                            onClick={() => onOpenPostById(item.id, item.url)}
+                            className="text-left font-display text-[0.98rem] font-bold text-[#1C1917] hover:text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors cursor-pointer"
+                          >
+                            {item.title}
+                          </button>
+                        ) : (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-display text-[0.98rem] font-bold text-[#1C1917] hover:text-[#1E40AF] underline decoration-[#DDD5C7] underline-offset-4 hover:decoration-[#1E40AF] transition-colors"
+                          >
+                            {item.title} ↗
+                          </a>
+                        )}
+                        <span className="shrink-0 border border-[#B45309]/40 bg-[#F2ECE1] px-1.5 py-0.5 font-mono text-[10px] font-bold text-[#B45309]">
+                          {pct}% match
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs font-serif text-[#66615C]">
+                        <span className="font-semibold text-[#1C1917]">
+                          {item.sourceName}
+                        </span>
+                        {item.publishedAt ? (
+                          <>
+                            <span className="mx-1.5 text-[#B45309]">◆</span>
+                            <time dateTime={item.publishedAt}>
+                              {formatFullDate(item.publishedAt)}
+                            </time>
+                          </>
+                        ) : null}
+                      </p>
                     </li>
                   );
                 })}
