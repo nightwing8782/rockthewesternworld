@@ -59,12 +59,12 @@ const USER_AGENT =
   'RockTheWesternWorldDispatch/1.0 (+https://rockthewesternworld.com)';
 const DIRECTORY_FETCH_TIMEOUT_MS = 7_000;
 const MAX_FEED_BYTES = 420_000;
-const MAX_EMBED_CHARS = 460;
+// Concise ~55-token input keeps gte-small self-attention ~10x faster inside Edge Runtime CPU limits
+const MAX_EMBED_CHARS = 280;
 const MAX_ITEMS_PER_DIRECTORY = 4;
-const MAX_CANDIDATES_TO_EMBED = 14;
-const MAX_WILDCARDS_PER_RUN = 10;
-const MAX_WILDCARDS_PER_DOMAIN = 2;
-const MIN_SIMILARITY_THRESHOLD = 0.56;
+const MAX_CANDIDATES_RETURNED = 12;
+const MAX_SCORE_BATCH_SIZE = 4;
+const MIN_SIMILARITY_THRESHOLD = 0.52;
 
 const IGNORED_DOMAINS = new Set([
   'twitter.com',
@@ -87,7 +87,7 @@ const IGNORED_DOMAINS = new Set([
   'github.com',
 ]);
 
-type SemanticMode = 'auto' | 'embed' | 'discover';
+type SemanticMode = 'auto' | 'embed' | 'fetch_candidates' | 'score_batch';
 
 interface SourceRow {
   id: string;
@@ -261,6 +261,15 @@ function extractEntryLink(block: string, isAtom: boolean): string | null {
   return fallbackHref?.[1] ? decodeXmlEntities(fallbackHref[1].trim()) : null;
 }
 
+function deriveOriginUrl(rawUrl: string, fallbackDomain: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    return `${parsed.protocol}//${parsed.hostname}/`;
+  } catch {
+    return `https://${fallbackDomain}/`;
+  }
+}
+
 function parseFirstFeedItemsFast(
   xml: string,
   dir: WildcardDirectory,
@@ -285,8 +294,7 @@ function parseFirstFeedItemsFast(
     if (!domain || isIgnoredDomain(domain)) continue;
 
     const rawTitle = extractTagContent(block, ['title']);
-    const title =
-      (rawTitle ? stripHtmlFast(rawTitle) : null) || domain;
+    const title = (rawTitle ? stripHtmlFast(rawTitle) : null) || domain;
 
     const rawAuthorBlock = extractTagContent(block, [
       'dc:creator',
@@ -382,7 +390,7 @@ function buildEmbeddingInput(parts: {
   const cleanSummary = parts.summary?.replace(/\s+/g, ' ').trim();
   if (cleanSummary) segments.push(cleanSummary);
 
-  return segments.join('\n').slice(0, MAX_EMBED_CHARS);
+  return segments.join('. ').slice(0, MAX_EMBED_CHARS);
 }
 
 function parseVector(raw: unknown): number[] | null {
@@ -444,15 +452,6 @@ function computeCentroid(vectors: number[][]): number[] {
   return normalizeVector(sum.map((v) => v / vectors.length));
 }
 
-function deriveOriginUrl(rawUrl: string, fallbackDomain: string): string {
-  try {
-    const parsed = new URL(rawUrl);
-    return `${parsed.protocol}//${parsed.hostname}/`;
-  } catch {
-    return `https://${fallbackDomain}/`;
-  }
-}
-
 async function fetchDirectoryItemsLightweight(
   dir: WildcardDirectory
 ): Promise<WildcardCandidate[]> {
@@ -497,37 +496,34 @@ Deno.serve(async (req: Request) => {
     if (authFailure) return authFailure;
 
     let mode: SemanticMode = 'auto';
+    let requestedLimit = 4;
+    let incomingCandidates: WildcardCandidate[] = [];
+
     if (req.method === 'POST') {
       try {
         const body = (await req.json()) as {
           mode?: string;
           embedOnly?: boolean;
+          limit?: number;
+          candidates?: WildcardCandidate[];
         };
         if (body?.embedOnly || body?.mode === 'embed') {
           mode = 'embed';
-        } else if (body?.mode === 'discover') {
-          mode = 'discover';
+        } else if (body?.mode === 'fetch_candidates') {
+          mode = 'fetch_candidates';
+        } else if (body?.mode === 'score_batch') {
+          mode = 'score_batch';
+        }
+        if (typeof body?.limit === 'number' && Number.isFinite(body.limit)) {
+          requestedLimit = Math.max(1, Math.min(6, Math.floor(body.limit)));
+        }
+        if (Array.isArray(body?.candidates)) {
+          incomingCandidates = body.candidates.slice(0, MAX_SCORE_BATCH_SIZE);
         }
       } catch {
         // Empty or non-JSON body defaults to 'auto'
       }
     }
-
-    const session = getEmbeddingSession();
-
-    const embedText = async (text: string): Promise<number[] | null> => {
-      const cleaned = text.trim();
-      if (!cleaned) return null;
-      const raw = await session.run(cleaned, {
-        mean_pool: true,
-        normalize: true,
-      });
-      const vec = Array.from(raw, Number);
-      if (vec.length !== 384 || !vec.every(Number.isFinite)) {
-        return null;
-      }
-      return normalizeVector(vec);
-    };
 
     // Load VIP sources for metadata & domain exclusion
     const { data: sourcesData, error: sourcesError } = await supabase
@@ -549,72 +545,182 @@ Deno.serve(async (req: Request) => {
       if (dom) subscribedDomains.add(dom);
     }
 
-    // ------------------------------------------------------------------------
-    // Step A: Embed a CPU-safe batch of un-embedded dispatch_posts
-    // ------------------------------------------------------------------------
-    const maxEmbedBatch =
-      mode === 'embed' ? 10 : mode === 'discover' ? 3 : 6;
+    // Helper: fetch & filter indie directory candidates (zero AI calls)
+    const fetchFilteredCandidates = async (maxCount: number) => {
+      const [{ data: existingWildcardRows }, { data: existingPostUrlRows }] =
+        await Promise.all([
+          supabase.from('dispatch_wildcards').select('url, status'),
+          supabase
+            .from('dispatch_posts')
+            .select('url')
+            .order('published_at', { ascending: false })
+            .limit(200),
+        ]);
 
-    const { data: unembeddedStarred, error: starredErr } = await supabase
-      .from('dispatch_posts')
-      .select(
-        'id, source_id, title, url, author, summary, is_starred, published_at'
-      )
-      .eq('is_starred', true)
-      .is('embedding', null)
-      .order('published_at', { ascending: false })
-      .limit(maxEmbedBatch);
+      const blockedWildcardUrls = new Set<string>();
+      for (const row of (existingWildcardRows ?? []) as Array<{
+        url: string;
+        status: string;
+      }>) {
+        if (row.status === 'dismissed' || row.status === 'saved') {
+          blockedWildcardUrls.add(row.url);
+        }
+      }
 
-    if (starredErr) {
-      return jsonResponse(
-        {
-          ok: false,
-          error: `Failed querying dispatch_posts.embedding (make sure 20261128_dispatch_semantic_discovery.sql was run in Supabase SQL Editor): ${starredErr.message}`,
-        },
-        500
+      const existingPostUrls = new Set<string>(
+        ((existingPostUrlRows ?? []) as Array<{ url: string }>).map(
+          (r) => r.url
+        )
       );
+
+      const directoryResults = await Promise.allSettled(
+        WILDCARD_DIRECTORIES.map((dir) => fetchDirectoryItemsLightweight(dir))
+      );
+
+      const bucketsByDirectory: WildcardCandidate[][] = [];
+      const seenCandidateUrls = new Set<string>();
+      let directoriesScanned = 0;
+
+      for (const result of directoryResults) {
+        if (result.status !== 'fulfilled') continue;
+        if (result.value.length > 0) {
+          directoriesScanned += 1;
+        }
+
+        const bucket: WildcardCandidate[] = [];
+        for (const candidate of result.value) {
+          if (
+            seenCandidateUrls.has(candidate.url) ||
+            blockedWildcardUrls.has(candidate.url) ||
+            existingPostUrls.has(candidate.url)
+          ) {
+            continue;
+          }
+
+          let alreadySubscribed = false;
+          for (const subDomain of subscribedDomains) {
+            if (isSameSiteDomain(candidate.domain, subDomain)) {
+              alreadySubscribed = true;
+              break;
+            }
+          }
+          if (alreadySubscribed) continue;
+
+          seenCandidateUrls.add(candidate.url);
+          bucket.push(candidate);
+        }
+
+        if (bucket.length > 0) {
+          bucketsByDirectory.push(bucket);
+        }
+      }
+
+      const selected: WildcardCandidate[] = [];
+      let round = 0;
+      while (selected.length < maxCount) {
+        let addedInRound = false;
+        for (const bucket of bucketsByDirectory) {
+          if (round < bucket.length) {
+            selected.push(bucket[round]);
+            addedInRound = true;
+            if (selected.length >= maxCount) break;
+          }
+        }
+        if (!addedInRound) break;
+        round += 1;
+      }
+
+      return { directoriesScanned, candidates: selected };
+    };
+
+    // ------------------------------------------------------------------------
+    // Mode 1: fetch_candidates (ZERO AI inference, pure lightweight RSS fetch)
+    // ------------------------------------------------------------------------
+    if (mode === 'fetch_candidates') {
+      const { directoriesScanned, candidates } = await fetchFilteredCandidates(
+        MAX_CANDIDATES_RETURNED
+      );
+      return jsonResponse({
+        ok: true,
+        directoriesScanned,
+        candidates,
+        durationMs: Date.now() - startedAt,
+      });
     }
 
-    const toEmbed: Array<Omit<PostEmbeddingRow, 'embedding'>> = [
-      ...((unembeddedStarred ?? []) as Array<
-        Omit<PostEmbeddingRow, 'embedding'>
-      >),
-    ];
+    const session = getEmbeddingSession();
 
-    const remainingSlots = maxEmbedBatch - toEmbed.length;
-    if (remainingSlots > 0) {
-      const { data: unembeddedRecent } = await supabase
+    const embedText = async (text: string): Promise<number[] | null> => {
+      const cleaned = text.trim();
+      if (!cleaned) return null;
+      const raw = await session.run(cleaned, {
+        mean_pool: true,
+        normalize: true,
+      });
+      const vec = Array.from(raw, Number);
+      if (vec.length !== 384 || !vec.every(Number.isFinite)) {
+        return null;
+      }
+      return normalizeVector(vec);
+    };
+
+    // Helper: embed up to `limit` un-embedded posts
+    const embedUnembeddedPosts = async (limit: number) => {
+      const { data: unembeddedStarred, error: starredErr } = await supabase
         .from('dispatch_posts')
         .select(
           'id, source_id, title, url, author, summary, is_starred, published_at'
         )
+        .eq('is_starred', true)
         .is('embedding', null)
         .order('published_at', { ascending: false })
-        .limit(remainingSlots + 6);
+        .limit(limit);
 
-      const alreadyQueued = new Set(toEmbed.map((p) => p.id));
-      for (const row of (unembeddedRecent ?? []) as Array<
-        Omit<PostEmbeddingRow, 'embedding'>
-      >) {
-        if (alreadyQueued.has(row.id)) continue;
-        toEmbed.push(row);
-        alreadyQueued.add(row.id);
-        if (toEmbed.length >= maxEmbedBatch) break;
+      if (starredErr) {
+        throw new Error(
+          `Failed querying dispatch_posts.embedding (run 20261128_dispatch_semantic_discovery.sql in Supabase SQL Editor): ${starredErr.message}`
+        );
       }
-    }
 
-    let postsEmbedded = 0;
-    for (const post of toEmbed) {
-      const source = sourceById.get(post.source_id);
-      const text = buildEmbeddingInput({
-        title: post.title,
-        sourceName: source?.name ?? null,
-        author: post.author,
-        summary: post.summary,
-      });
-      if (!text) continue;
+      const toEmbed: Array<Omit<PostEmbeddingRow, 'embedding'>> = [
+        ...((unembeddedStarred ?? []) as Array<
+          Omit<PostEmbeddingRow, 'embedding'>
+        >),
+      ];
 
-      try {
+      const remainingSlots = limit - toEmbed.length;
+      if (remainingSlots > 0) {
+        const { data: unembeddedRecent } = await supabase
+          .from('dispatch_posts')
+          .select(
+            'id, source_id, title, url, author, summary, is_starred, published_at'
+          )
+          .is('embedding', null)
+          .order('published_at', { ascending: false })
+          .limit(remainingSlots + 4);
+
+        const alreadyQueued = new Set(toEmbed.map((p) => p.id));
+        for (const row of (unembeddedRecent ?? []) as Array<
+          Omit<PostEmbeddingRow, 'embedding'>
+        >) {
+          if (alreadyQueued.has(row.id)) continue;
+          toEmbed.push(row);
+          alreadyQueued.add(row.id);
+          if (toEmbed.length >= limit) break;
+        }
+      }
+
+      let postsEmbedded = 0;
+      for (const post of toEmbed) {
+        const source = sourceById.get(post.source_id);
+        const text = buildEmbeddingInput({
+          title: post.title,
+          sourceName: source?.name ?? null,
+          author: post.author,
+          summary: post.summary,
+        });
+        if (!text) continue;
+
         const vector = await embedText(text);
         if (!vector) continue;
 
@@ -626,88 +732,41 @@ Deno.serve(async (req: Request) => {
         if (!updateErr) {
           postsEmbedded += 1;
         }
-      } catch {
-        // Continue embedding remaining posts if one fails
       }
-    }
 
+      return postsEmbedded;
+    };
+
+    // ------------------------------------------------------------------------
+    // Mode 2: embed (<= 4 tiny embeddings per worker call)
+    // ------------------------------------------------------------------------
     if (mode === 'embed') {
+      const postsEmbedded = await embedUnembeddedPosts(requestedLimit);
       return jsonResponse({
         ok: true,
         postsEmbedded,
-        tasteProfileSize: 0,
-        tasteSourceMode: 'embed_only',
-        directoriesScanned: 0,
-        candidatesScored: 0,
-        wildcardsUpserted: 0,
         durationMs: Date.now() - startedAt,
       });
     }
 
     // ------------------------------------------------------------------------
-    // Step B: Build Taste Profile from starred posts (fallback to recent essays)
+    // Load Taste Profile from embedded dispatch_posts
     // ------------------------------------------------------------------------
-    const { data: embeddedStarredRows } = await supabase
-      .from('dispatch_posts')
-      .select(
-        'id, source_id, title, url, author, summary, is_starred, published_at, embedding'
-      )
-      .eq('is_starred', true)
-      .not('embedding', 'is', null)
-      .order('published_at', { ascending: false })
-      .limit(20);
-
-    const tastePosts: TastePost[] = [];
-    const tastePostIds = new Set<string>();
-
-    for (const row of (embeddedStarredRows ?? []) as PostEmbeddingRow[]) {
-      const vec = parseVector(row.embedding);
-      if (!vec) continue;
-      tastePosts.push({
-        id: row.id,
-        title: row.title,
-        sourceName: sourceById.get(row.source_id)?.name ?? 'VIP Source',
-        vector: vec,
-      });
-      tastePostIds.add(row.id);
-    }
-
-    let tasteSourceMode: 'starred' | 'blended' | 'recent_essays' = 'starred';
-
-    if (tastePosts.length < 3) {
-      tasteSourceMode = tastePosts.length > 0 ? 'blended' : 'recent_essays';
-      const { data: embeddedRecentRows } = await supabase
+    const loadTasteProfile = async () => {
+      const { data: embeddedStarredRows } = await supabase
         .from('dispatch_posts')
         .select(
           'id, source_id, title, url, author, summary, is_starred, published_at, embedding'
         )
+        .eq('is_starred', true)
         .not('embedding', 'is', null)
         .order('published_at', { ascending: false })
-        .limit(24);
+        .limit(20);
 
-      const recentEssays = ((embeddedRecentRows ?? []) as PostEmbeddingRow[])
-        .filter((row) => !tastePostIds.has(row.id))
-        .sort((a, b) => {
-          const srcA = sourceById.get(a.source_id);
-          const srcB = sourceById.get(b.source_id);
-          const isSocialA = srcA?.source_type === 'social' ? 1 : 0;
-          const isSocialB = srcB?.source_type === 'social' ? 1 : 0;
-          if (isSocialA !== isSocialB) return isSocialA - isSocialB;
-          const isPriorityA = /graphicontent|world that'?s coming/i.test(
-            srcA?.name ?? ''
-          )
-            ? 0
-            : 1;
-          const isPriorityB = /graphicontent|world that'?s coming/i.test(
-            srcB?.name ?? ''
-          )
-            ? 0
-            : 1;
-          return isPriorityA - isPriorityB;
-        });
+      const tastePosts: TastePost[] = [];
+      const tastePostIds = new Set<string>();
 
-      for (const row of recentEssays) {
-        if (tastePosts.length >= 10) break;
+      for (const row of (embeddedStarredRows ?? []) as PostEmbeddingRow[]) {
         const vec = parseVector(row.embedding);
         if (!vec) continue;
         tastePosts.push({
@@ -718,131 +777,80 @@ Deno.serve(async (req: Request) => {
         });
         tastePostIds.add(row.id);
       }
-    }
 
-    if (tastePosts.length === 0) {
-      return jsonResponse({
-        ok: true,
-        postsEmbedded,
-        tasteProfileSize: 0,
-        tasteSourceMode: 'empty',
-        directoriesScanned: 0,
-        candidatesScored: 0,
-        wildcardsUpserted: 0,
-        note: 'No embedded posts available yet. Sync feeds or star a few essays and run again.',
-        durationMs: Date.now() - startedAt,
-      });
-    }
+      let tasteSourceMode: 'starred' | 'blended' | 'recent_essays' = 'starred';
 
-    const tasteCentroid = computeCentroid(tastePosts.map((p) => p.vector));
-
-    // ------------------------------------------------------------------------
-    // Step C: Lightweight concurrent scan of curated indie RSS directories
-    // ------------------------------------------------------------------------
-    const [{ data: existingWildcardRows }, { data: existingPostUrlRows }] =
-      await Promise.all([
-        supabase.from('dispatch_wildcards').select('url, status'),
-        supabase
+      if (tastePosts.length < 3) {
+        tasteSourceMode = tastePosts.length > 0 ? 'blended' : 'recent_essays';
+        const { data: embeddedRecentRows } = await supabase
           .from('dispatch_posts')
-          .select('url')
+          .select(
+            'id, source_id, title, url, author, summary, is_starred, published_at, embedding'
+          )
+          .not('embedding', 'is', null)
           .order('published_at', { ascending: false })
-          .limit(200),
-      ]);
+          .limit(24);
 
-    const blockedWildcardUrls = new Set<string>();
-    for (const row of (existingWildcardRows ?? []) as Array<{
-      url: string;
-      status: string;
-    }>) {
-      if (row.status === 'dismissed' || row.status === 'saved') {
-        blockedWildcardUrls.add(row.url);
-      }
-    }
+        const recentEssays = ((embeddedRecentRows ?? []) as PostEmbeddingRow[])
+          .filter((row) => !tastePostIds.has(row.id))
+          .sort((a, b) => {
+            const srcA = sourceById.get(a.source_id);
+            const srcB = sourceById.get(b.source_id);
+            const isSocialA = srcA?.source_type === 'social' ? 1 : 0;
+            const isSocialB = srcB?.source_type === 'social' ? 1 : 0;
+            if (isSocialA !== isSocialB) return isSocialA - isSocialB;
+            const isPriorityA = /graphicontent|world that'?s coming/i.test(
+              srcA?.name ?? ''
+            )
+              ? 0
+              : 1;
+            const isPriorityB = /graphicontent|world that'?s coming/i.test(
+              srcB?.name ?? ''
+            )
+              ? 0
+              : 1;
+            return isPriorityA - isPriorityB;
+          });
 
-    const existingPostUrls = new Set<string>(
-      ((existingPostUrlRows ?? []) as Array<{ url: string }>).map((r) => r.url)
-    );
-
-    const directoryResults = await Promise.allSettled(
-      WILDCARD_DIRECTORIES.map((dir) => fetchDirectoryItemsLightweight(dir))
-    );
-
-    const bucketsByDirectory: WildcardCandidate[][] = [];
-    const seenCandidateUrls = new Set<string>();
-    let directoriesScanned = 0;
-
-    for (const result of directoryResults) {
-      if (result.status !== 'fulfilled') continue;
-      if (result.value.length > 0) {
-        directoriesScanned += 1;
-      }
-
-      const bucket: WildcardCandidate[] = [];
-      for (const candidate of result.value) {
-        if (
-          seenCandidateUrls.has(candidate.url) ||
-          blockedWildcardUrls.has(candidate.url) ||
-          existingPostUrls.has(candidate.url)
-        ) {
-          continue;
-        }
-
-        let alreadySubscribed = false;
-        for (const subDomain of subscribedDomains) {
-          if (isSameSiteDomain(candidate.domain, subDomain)) {
-            alreadySubscribed = true;
-            break;
-          }
-        }
-        if (alreadySubscribed) continue;
-
-        seenCandidateUrls.add(candidate.url);
-        bucket.push(candidate);
-      }
-
-      if (bucket.length > 0) {
-        bucketsByDirectory.push(bucket);
-      }
-    }
-
-    // Round-robin across directories so every directory gets fair representation
-    const selectedCandidates: WildcardCandidate[] = [];
-    let round = 0;
-    while (selectedCandidates.length < MAX_CANDIDATES_TO_EMBED) {
-      let addedInRound = false;
-      for (const bucket of bucketsByDirectory) {
-        if (round < bucket.length) {
-          selectedCandidates.push(bucket[round]);
-          addedInRound = true;
-          if (selectedCandidates.length >= MAX_CANDIDATES_TO_EMBED) break;
+        for (const row of recentEssays) {
+          if (tastePosts.length >= 10) break;
+          const vec = parseVector(row.embedding);
+          if (!vec) continue;
+          tastePosts.push({
+            id: row.id,
+            title: row.title,
+            sourceName: sourceById.get(row.source_id)?.name ?? 'VIP Source',
+            vector: vec,
+          });
+          tastePostIds.add(row.id);
         }
       }
-      if (!addedInRound) break;
-      round += 1;
-    }
 
-    // ------------------------------------------------------------------------
-    // Step D: Embed & score each candidate against Taste Profile
-    // ------------------------------------------------------------------------
-    interface ScoredWildcard {
-      candidate: WildcardCandidate;
-      score: number;
-      matchedPost: TastePost;
-    }
+      return { tastePosts, tasteSourceMode };
+    };
 
-    const scored: ScoredWildcard[] = [];
-    for (const candidate of selectedCandidates) {
-      const text = buildEmbeddingInput({
-        title: candidate.title,
-        sourceName: candidate.directoryName,
-        author: candidate.author,
-        summary: candidate.summary,
-      });
-      if (!text) continue;
+    const scoreAndSaveBatch = async (
+      candidates: WildcardCandidate[],
+      tastePosts: TastePost[]
+    ) => {
+      const tasteCentroid = computeCentroid(tastePosts.map((p) => p.vector));
+      const nowIso = new Date().toISOString();
+      const upsertRows: Array<Record<string, unknown>> = [];
+      let candidatesScored = 0;
 
-      try {
+      for (const candidate of candidates) {
+        if (!candidate?.url || !candidate?.title) continue;
+        const text = buildEmbeddingInput({
+          title: candidate.title,
+          sourceName: candidate.directoryName,
+          author: candidate.author,
+          summary: candidate.summary,
+        });
+        if (!text) continue;
+
         const vector = await embedText(text);
         if (!vector) continue;
+        candidatesScored += 1;
 
         const centroidSim = cosineSimilarity(vector, tasteCentroid);
         let bestPost = tastePosts[0];
@@ -861,71 +869,98 @@ Deno.serve(async (req: Request) => {
           Math.min(1, centroidSim * 0.55 + Math.max(0, bestPostSim) * 0.45)
         );
 
-        scored.push({
-          candidate,
-          score: blendedScore,
-          matchedPost: bestPost,
+        if (blendedScore >= MIN_SIMILARITY_THRESHOLD) {
+          upsertRows.push({
+            url: candidate.url,
+            domain: candidate.domain,
+            site_url: candidate.siteUrl,
+            title: candidate.title,
+            author: candidate.author,
+            summary: candidate.summary,
+            published_at: candidate.publishedAt || nowIso,
+            directory_name: candidate.directoryName || 'Indie Directory',
+            similarity_score: Number(blendedScore.toFixed(4)),
+            matched_post_id: bestPost.id,
+            matched_post_title: bestPost.title,
+            matched_source_name: bestPost.sourceName,
+            status: 'pending',
+            discovered_at: nowIso,
+          });
+        }
+      }
+
+      if (upsertRows.length > 0) {
+        const { error: upsertErr } = await supabase
+          .from('dispatch_wildcards')
+          .upsert(upsertRows, { onConflict: 'url' });
+
+        if (upsertErr) {
+          throw new Error(
+            `Failed saving semantic wildcards: ${upsertErr.message}`
+          );
+        }
+      }
+
+      return { candidatesScored, wildcardsUpserted: upsertRows.length };
+    };
+
+    // ------------------------------------------------------------------------
+    // Mode 3: score_batch (<= 4 tiny candidate embeddings per worker call)
+    // ------------------------------------------------------------------------
+    if (mode === 'score_batch') {
+      const { tastePosts, tasteSourceMode } = await loadTasteProfile();
+      if (tastePosts.length === 0) {
+        return jsonResponse({
+          ok: true,
+          tasteProfileSize: 0,
+          tasteSourceMode: 'empty',
+          candidatesScored: 0,
+          wildcardsUpserted: 0,
+          note: 'No embedded posts available yet. Sync feeds or star a few essays and run again.',
+          durationMs: Date.now() - startedAt,
         });
-      } catch {
-        // Skip candidate if embedding fails
       }
+
+      const { candidatesScored, wildcardsUpserted } = await scoreAndSaveBatch(
+        incomingCandidates,
+        tastePosts
+      );
+
+      return jsonResponse({
+        ok: true,
+        tasteProfileSize: tastePosts.length,
+        tasteSourceMode,
+        candidatesScored,
+        wildcardsUpserted,
+        durationMs: Date.now() - startedAt,
+      });
     }
 
-    scored.sort((a, b) => b.score - a.score);
+    // ------------------------------------------------------------------------
+    // Mode 4: auto (weekly pg_cron single-call mode — strictly <= 6 tiny embeddings)
+    // ------------------------------------------------------------------------
+    const postsEmbedded = await embedUnembeddedPosts(2);
+    const { tastePosts, tasteSourceMode } = await loadTasteProfile();
 
-    const aboveThreshold = scored.filter(
-      (item) => item.score >= MIN_SIMILARITY_THRESHOLD
+    if (tastePosts.length === 0) {
+      return jsonResponse({
+        ok: true,
+        postsEmbedded,
+        tasteProfileSize: 0,
+        tasteSourceMode: 'empty',
+        directoriesScanned: 0,
+        candidatesScored: 0,
+        wildcardsUpserted: 0,
+        note: 'No embedded posts available yet. Sync feeds or star a few essays and run again.',
+        durationMs: Date.now() - startedAt,
+      });
+    }
+
+    const { directoriesScanned, candidates } = await fetchFilteredCandidates(4);
+    const { candidatesScored, wildcardsUpserted } = await scoreAndSaveBatch(
+      candidates,
+      tastePosts
     );
-    const pool =
-      aboveThreshold.length >= 4 ? aboveThreshold : scored.slice(0, 8);
-
-    const chosen: ScoredWildcard[] = [];
-    const perDomainCount = new Map<string, number>();
-
-    for (const item of pool) {
-      if (chosen.length >= MAX_WILDCARDS_PER_RUN) break;
-      const count = perDomainCount.get(item.candidate.domain) ?? 0;
-      if (count >= MAX_WILDCARDS_PER_DOMAIN) continue;
-      perDomainCount.set(item.candidate.domain, count + 1);
-      chosen.push(item);
-    }
-
-    let wildcardsUpserted = 0;
-    if (chosen.length > 0) {
-      const nowIso = new Date().toISOString();
-      const upsertRows = chosen.map(({ candidate, score, matchedPost }) => ({
-        url: candidate.url,
-        domain: candidate.domain,
-        site_url: candidate.siteUrl,
-        title: candidate.title,
-        author: candidate.author,
-        summary: candidate.summary,
-        published_at: candidate.publishedAt,
-        directory_name: candidate.directoryName,
-        similarity_score: Number(score.toFixed(4)),
-        matched_post_id: matchedPost.id,
-        matched_post_title: matchedPost.title,
-        matched_source_name: matchedPost.sourceName,
-        status: 'pending',
-        discovered_at: nowIso,
-      }));
-
-      const { error: upsertErr } = await supabase
-        .from('dispatch_wildcards')
-        .upsert(upsertRows, { onConflict: 'url' });
-
-      if (upsertErr) {
-        return jsonResponse(
-          {
-            ok: false,
-            error: `Failed saving semantic wildcards: ${upsertErr.message}`,
-          },
-          500
-        );
-      }
-
-      wildcardsUpserted = upsertRows.length;
-    }
 
     return jsonResponse({
       ok: true,
@@ -933,7 +968,7 @@ Deno.serve(async (req: Request) => {
       tasteProfileSize: tastePosts.length,
       tasteSourceMode,
       directoriesScanned,
-      candidatesScored: scored.length,
+      candidatesScored,
       wildcardsUpserted,
       durationMs: Date.now() - startedAt,
     });

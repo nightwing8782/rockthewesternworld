@@ -1029,12 +1029,20 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     useState<boolean>(false);
 
   const extractFunctionInvokeError = async (
-    error: { message?: string; context?: unknown },
+    error: { message?: string; context?: unknown } | null,
+    directResponse: Response | undefined,
+    stageLabel: string,
     fallbackMessage: string
   ): Promise<string> => {
-    const ctx = error?.context;
-    if (ctx && typeof ctx === 'object' && 'status' in ctx) {
-      const resp = ctx as Response;
+    const resp =
+      directResponse ??
+      (error?.context &&
+      typeof error.context === 'object' &&
+      'status' in error.context
+        ? (error.context as Response)
+        : undefined);
+
+    if (resp) {
       const status = typeof resp.status === 'number' ? resp.status : 0;
       try {
         const cloned =
@@ -1049,22 +1057,20 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
             };
             const detail = parsed.error || parsed.message || parsed.msg;
             if (detail) {
-              return status ? `HTTP ${status}: ${detail}` : detail;
+              return `[${stageLabel}] HTTP ${status}: ${detail}`;
             }
           } catch {
-            return status
-              ? `HTTP ${status}: ${text.slice(0, 220)}`
-              : text.slice(0, 220);
+            return `[${stageLabel}] HTTP ${status}: ${text.slice(0, 220)}`;
           }
         }
       } catch {
         // Fall through to status / error.message
       }
       if (status) {
-        return `HTTP ${status}: ${error.message || fallbackMessage}`;
+        return `[${stageLabel}] HTTP ${status}: ${error?.message || fallbackMessage}`;
       }
     }
-    return error?.message || fallbackMessage;
+    return `[${stageLabel}] ${error?.message || fallbackMessage}`;
   };
 
   const runSemanticDiscovery = useCallback(async (): Promise<
@@ -1081,59 +1087,124 @@ export function useDispatchData({ userId }: UseDispatchDataProps) {
     try {
       const supabase = createClient();
 
-      // Pass 1: Embed up to 10 starred/recent archive posts in its own worker CPU budget
-      const embedRes = await supabase.functions.invoke('dispatch-semantic', {
-        body: { mode: 'embed' },
+      // Step 1: Embed up to 8 archive posts across two tiny 4-post micro-batches
+      let totalPostsEmbedded = 0;
+      for (let pass = 0; pass < 2; pass += 1) {
+        const embedRes = await supabase.functions.invoke('dispatch-semantic', {
+          body: { mode: 'embed', limit: 4 },
+        });
+
+        if (embedRes.error) {
+          const detail = await extractFunctionInvokeError(
+            embedRes.error,
+            embedRes.response,
+            'embed',
+            'Could not reach dispatch-semantic.'
+          );
+          return { ok: false, error: detail };
+        }
+
+        if (
+          embedRes.data &&
+          embedRes.data.ok === false &&
+          embedRes.data.error
+        ) {
+          return { ok: false, error: `[embed] ${String(embedRes.data.error)}` };
+        }
+
+        const embeddedThisPass = Number(embedRes.data?.postsEmbedded ?? 0);
+        totalPostsEmbedded += embeddedThisPass;
+        if (embeddedThisPass < 4) break;
+      }
+
+      // Step 2: Fetch up to 12 fresh indie directory candidates (zero AI calls)
+      const fetchRes = await supabase.functions.invoke('dispatch-semantic', {
+        body: { mode: 'fetch_candidates' },
       });
 
-      if (embedRes.error) {
+      if (fetchRes.error) {
         const detail = await extractFunctionInvokeError(
-          embedRes.error,
-          'Could not reach the dispatch-semantic Supabase Edge Function.'
+          fetchRes.error,
+          fetchRes.response,
+          'fetch_candidates',
+          'Could not fetch indie directory feeds.'
         );
         return { ok: false, error: detail };
       }
 
-      if (embedRes.data && embedRes.data.ok === false && embedRes.data.error) {
-        return { ok: false, error: String(embedRes.data.error) };
+      if (fetchRes.data && fetchRes.data.ok === false && fetchRes.data.error) {
+        return {
+          ok: false,
+          error: `[fetch_candidates] ${String(fetchRes.data.error)}`,
+        };
       }
 
-      const pass1Embedded = Number(embedRes.data?.postsEmbedded ?? 0);
+      const directoriesScanned = Number(fetchRes.data?.directoriesScanned ?? 0);
+      const candidatesList = Array.isArray(fetchRes.data?.candidates)
+        ? (fetchRes.data.candidates as Array<Record<string, unknown>>)
+        : [];
 
-      // Pass 2: Score indie RSS directory candidates against taste profile in a fresh worker
-      const discoverRes = await supabase.functions.invoke('dispatch-semantic', {
-        body: { mode: 'discover' },
-      });
+      // Step 3: Score candidates in tiny 4-item micro-batches (never hits CPU limit)
+      let tasteProfileSize = 0;
+      let tasteSourceMode = 'starred';
+      let totalCandidatesScored = 0;
+      let totalWildcardsUpserted = 0;
+      let note: string | undefined;
 
-      if (discoverRes.error) {
-        const detail = await extractFunctionInvokeError(
-          discoverRes.error,
-          'Could not score semantic wildcards via dispatch-semantic.'
+      for (let i = 0; i < candidatesList.length; i += 4) {
+        const chunk = candidatesList.slice(i, i + 4);
+        const scoreRes = await supabase.functions.invoke('dispatch-semantic', {
+          body: { mode: 'score_batch', candidates: chunk },
+        });
+
+        if (scoreRes.error) {
+          const detail = await extractFunctionInvokeError(
+            scoreRes.error,
+            scoreRes.response,
+            `score_batch_${i / 4 + 1}`,
+            'Could not score wildcard batch.'
+          );
+          return { ok: false, error: detail };
+        }
+
+        if (
+          scoreRes.data &&
+          scoreRes.data.ok === false &&
+          scoreRes.data.error
+        ) {
+          return {
+            ok: false,
+            error: `[score_batch] ${String(scoreRes.data.error)}`,
+          };
+        }
+
+        tasteProfileSize = Number(
+          scoreRes.data?.tasteProfileSize ?? tasteProfileSize
         );
-        return { ok: false, error: detail };
-      }
+        tasteSourceMode = String(
+          scoreRes.data?.tasteSourceMode ?? tasteSourceMode
+        );
+        totalCandidatesScored += Number(scoreRes.data?.candidatesScored ?? 0);
+        totalWildcardsUpserted += Number(scoreRes.data?.wildcardsUpserted ?? 0);
 
-      if (
-        discoverRes.data &&
-        discoverRes.data.ok === false &&
-        discoverRes.data.error
-      ) {
-        return { ok: false, error: String(discoverRes.data.error) };
+        if (typeof scoreRes.data?.note === 'string') {
+          note = scoreRes.data.note;
+          break;
+        }
       }
 
       await loadAll(true);
 
-      const data = discoverRes.data;
       return {
         ok: true,
         data: {
-          postsEmbedded: pass1Embedded + Number(data?.postsEmbedded ?? 0),
-          tasteProfileSize: Number(data?.tasteProfileSize ?? 0),
-          tasteSourceMode: String(data?.tasteSourceMode ?? 'starred'),
-          directoriesScanned: Number(data?.directoriesScanned ?? 0),
-          candidatesScored: Number(data?.candidatesScored ?? 0),
-          wildcardsUpserted: Number(data?.wildcardsUpserted ?? 0),
-          note: typeof data?.note === 'string' ? data.note : undefined,
+          postsEmbedded: totalPostsEmbedded,
+          tasteProfileSize,
+          tasteSourceMode,
+          directoriesScanned,
+          candidatesScored: totalCandidatesScored,
+          wildcardsUpserted: totalWildcardsUpserted,
+          note,
         },
       };
     } catch (err) {
