@@ -121,7 +121,7 @@ export async function createStudioDraftFromDispatchPost(
   const attributionParts = [
     safeAuthor ? safeAuthor : null,
     `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>`,
-    `<em>${safeSource}</em>`,
+    `<a href="${safeSourceUrl}" target="_blank" rel="noopener noreferrer">${safeSource}</a>`,
   ].filter(Boolean);
 
   const quoteParagraphsHtml = quotedText
@@ -133,7 +133,7 @@ export async function createStudioDraftFromDispatchPost(
 
   const leadAttributionHtml = `<p><a href="${safeUrl}" target="_blank" rel="noopener noreferrer"><strong>${safeTitle}</strong></a>${safeAuthor ? ` by ${safeAuthor}` : ''} (<a href="${safeSourceUrl}" target="_blank" rel="noopener noreferrer">${safeSource}</a>):</p>`;
 
-  const blockquoteHtml = `<blockquote>${quoteParagraphsHtml}<p><small>— ${attributionParts.join(', ')}</small></p></blockquote>`;
+  const blockquoteHtml = `<blockquote>${quoteParagraphsHtml}<p><em>— ${attributionParts.join(', ')}</em></p></blockquote>`;
 
   const bodyHtml = `${leadAttributionHtml}${blockquoteHtml}<p></p>`;
 
@@ -142,10 +142,13 @@ export async function createStudioDraftFromDispatchPost(
     category: 'Dan Reads the News',
     excerpt: quotedText ? quotedText.slice(0, 280) : undefined,
     isPrivate: false,
-    credit_title: draftTitle,
-    credit_creator: post.author ?? undefined,
-    credit_source: post.sourceName,
-    credit_source_url: post.url,
+    cited_article: {
+      title: draftTitle,
+      author: post.author ?? undefined,
+      sourceName: post.sourceName,
+      sourceUrl: post.sourceSiteUrl,
+      articleUrl: post.url,
+    },
     idea_lineage: {
       stage: 'draft',
       parent_title: draftTitle,

@@ -126,6 +126,19 @@ body {
   line-height: 1.65;
 }
 
+.prose-broadsheet a {
+  color: #1E40AF;
+  text-decoration: underline;
+  text-decoration-color: rgba(30, 64, 175, 0.45);
+  text-underline-offset: 3px;
+  transition: color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.prose-broadsheet a:hover {
+  color: #1D4ED8;
+  text-decoration-color: #1D4ED8;
+}
+
 .prose-broadsheet hr {
   border: none;
   border-top: 1px solid #DDD5C7;

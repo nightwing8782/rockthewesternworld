@@ -24,6 +24,7 @@ import {
   Sparkles,
   Feather,
   Compass,
+  Link2,
 } from 'lucide-react';
 import { useEffect, useState, useRef, useMemo } from 'react';
 
@@ -52,6 +53,14 @@ export default function TipTapEditor({
       StarterKit.configure({
         heading: {
           levels: [1, 2, 3],
+        },
+        link: {
+          openOnClick: false,
+          autolink: true,
+          HTMLAttributes: {
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
         },
       }),
       Placeholder.configure({
@@ -169,6 +178,25 @@ export default function TipTapEditor({
     }
   };
 
+  const setCitationLink = () => {
+    if (!editor) return;
+    const previousUrl = editor.getAttributes('link').href || '';
+    const url = window.prompt('Enter article citation URL (leave blank to remove link):', previousUrl);
+    if (url === null) return;
+    const trimmed = url.trim();
+    if (!trimmed) {
+      editor.chain().focus().extendMarkRange('link').unsetLink().run();
+      return;
+    }
+    const safeUrl = /^https?:\/\//i.test(trimmed) || trimmed.startsWith('/') ? trimmed : `https://${trimmed}`;
+    editor
+      .chain()
+      .focus()
+      .extendMarkRange('link')
+      .setLink({ href: safeUrl, target: '_blank', rel: 'noopener noreferrer' })
+      .run();
+  };
+
   if (!editor) {
     return (
       <div className="min-h-[420px] flex items-center justify-center text-xs font-display uppercase tracking-widest text-[#44403C]">
@@ -240,6 +268,17 @@ export default function TipTapEditor({
           title="Italic"
         >
           <Italic className="w-3.5 h-3.5" />
+        </button>
+
+        <button
+          type="button"
+          onClick={setCitationLink}
+          className={`min-w-[38px] min-h-[38px] sm:min-w-[34px] sm:min-h-[34px] flex items-center justify-center p-2 rounded hover:bg-[#DDD5C7] transition-colors ${
+            editor.isActive('link') ? 'bg-[#DDD5C7] text-[#1E40AF]' : ''
+          }`}
+          title="Add or edit citation link"
+        >
+          <Link2 className="w-3.5 h-3.5" />
         </button>
 
         <button
