@@ -1222,6 +1222,196 @@ async function fetchBlueskyAuthorFeed(
   return { feedTitle, posts };
 }
 
+const SITEMAP_MAX_POSTS = 12;
+const SITEMAP_FETCH_CONCURRENCY = 4;
+const SITEMAP_UTILITY_PATH_RE =
+  /^\/(?:$|archive|archives|authors?|subscribe|signup|login|about|contact|privacy|terms|tags?|categor(?:y|ies)|search|feed|rss|sitemap|wp-admin|wp-content)(?:\/|$)/i;
+
+function isSitemapXml(xml: string, feedUrl?: string): boolean {
+  const head = xml.slice(0, 1200);
+  if (/<(?:urlset|sitemapindex)\b/i.test(head)) {
+    return true;
+  }
+  return Boolean(feedUrl && /\/sitemap\.xml(?:\?|$)/i.test(feedUrl) && /<loc>/i.test(head));
+}
+
+interface SitemapEntry {
+  loc: string;
+  lastmod: string | null;
+  pubDate: string | null;
+  newsTitle: string | null;
+}
+
+function extractSitemapEntries(xml: string): SitemapEntry[] {
+  const $ = cheerio.load(xml, { xmlMode: true });
+  const entries: SitemapEntry[] = [];
+
+  $('url').each((_, el) => {
+    const $el = $(el);
+    const loc = $el.find('loc').first().text().trim();
+    if (!loc || !/^https?:\/\//i.test(loc)) return;
+
+    let pathname = '/';
+    try {
+      pathname = new URL(loc).pathname;
+    } catch {
+      return;
+    }
+
+    if (SITEMAP_UTILITY_PATH_RE.test(pathname)) {
+      return;
+    }
+
+    const lastmod = $el.find('lastmod').first().text().trim() || null;
+    const pubDate =
+      $el.find('news\\:publication_date, publication_date').first().text().trim() ||
+      null;
+    const newsTitle =
+      $el.find('news\\:title, title').first().text().trim() || null;
+
+    entries.push({ loc, lastmod, pubDate, newsTitle });
+  });
+
+  // Prefer explicit article paths (`/p/`, `/posts/`, `/blog/`, `/\d{4}/`) when present
+  const articleEntries = entries.filter(
+    (e) =>
+      Boolean(e.pubDate) ||
+      /\/(?:p|posts?|blog|articles?|essays?)\//i.test(e.loc) ||
+      /\/\d{4}\/\d{2}\//.test(e.loc)
+  );
+  const pool = articleEntries.length > 0 ? articleEntries : entries;
+
+  pool.sort((a, b) => {
+    const ta = Date.parse(a.pubDate || a.lastmod || '') || 0;
+    const tb = Date.parse(b.pubDate || b.lastmod || '') || 0;
+    return tb - ta;
+  });
+
+  return pool.slice(0, SITEMAP_MAX_POSTS);
+}
+
+function extractArticleFromHtml(
+  html: string,
+  entry: SitemapEntry,
+  sourceSiteUrl: string
+): ParsedFeedPost | null {
+  const $ = cheerio.load(html);
+
+  const ogTitle =
+    $('meta[property="og:title"]').attr('content')?.replace(/\s+/g, ' ').trim() ||
+    null;
+  const h1Title = $('h1').first().text().replace(/\s+/g, ' ').trim() || null;
+  const docTitle = $('title').first().text().replace(/\s+/g, ' ').trim() || null;
+  const title = entry.newsTitle || ogTitle || h1Title || docTitle || 'Untitled Post';
+
+  const author =
+    $('meta[name="author"]').attr('content')?.trim() ||
+    $('meta[property="article:author"]').attr('content')?.trim() ||
+    null;
+
+  const rawDate =
+    entry.pubDate ||
+    $('meta[property="article:published_time"]').attr('content')?.trim() ||
+    $('time[datetime]').first().attr('datetime')?.trim() ||
+    entry.lastmod ||
+    null;
+  const parsedDate = rawDate ? new Date(rawDate) : null;
+  const publishedAt =
+    parsedDate && !Number.isNaN(parsedDate.getTime())
+      ? parsedDate.toISOString()
+      : new Date().toISOString();
+
+  const metaDescription =
+    $('meta[property="og:description"]').attr('content')?.trim() ||
+    $('meta[name="description"]').attr('content')?.trim() ||
+    null;
+
+  const bodySelectors = [
+    '#content-blocks',
+    '.rendered-post',
+    '[data-testid="post-content"]',
+    'article',
+    '.post-content',
+    '.entry-content',
+    'main',
+  ];
+
+  let contentHtml: string | null = null;
+  for (const selector of bodySelectors) {
+    const $container = $(selector).first();
+    if ($container.length === 0) continue;
+    const clone = $container.clone();
+    clone
+      .find(
+        'script, style, noscript, iframe, form, button, nav, footer, [role="complementary"]'
+      )
+      .remove();
+    const inner = clone.html()?.trim();
+    if (inner && clone.text().replace(/\s+/g, ' ').trim().length >= 80) {
+      contentHtml = inner;
+      break;
+    }
+  }
+
+  const summary =
+    extractPlainTextSummary(metaDescription || contentHtml, 280) ?? null;
+  const outboundLinks = extractOutboundLinks(contentHtml, sourceSiteUrl);
+
+  return {
+    guid: entry.loc,
+    title,
+    url: entry.loc,
+    author,
+    published_at: publishedAt,
+    summary,
+    content_html: contentHtml,
+    outbound_links: outboundLinks,
+  };
+}
+
+async function parseSitemapFeed(
+  xml: string,
+  sitemapUrl: string,
+  sourceSiteUrl: string
+): Promise<ParsedFeedResult> {
+  const entries = extractSitemapEntries(xml);
+  const posts: ParsedFeedPost[] = [];
+
+  for (let i = 0; i < entries.length; i += SITEMAP_FETCH_CONCURRENCY) {
+    const batch = entries.slice(i, i + SITEMAP_FETCH_CONCURRENCY);
+    const settled = await Promise.all(
+      batch.map(async (entry) => {
+        try {
+          const page = await fetchPageHtml(entry.loc);
+          if (!page) return null;
+          return extractArticleFromHtml(page.html, entry, sourceSiteUrl);
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const post of settled) {
+      if (post) posts.push(post);
+    }
+  }
+
+  let feedTitle: string | null = null;
+  try {
+    const home = await fetchPageHtml(sourceSiteUrl || sitemapUrl);
+    if (home) {
+      const $ = cheerio.load(home.html);
+      feedTitle =
+        $('meta[property="og:site_name"]').attr('content')?.trim() ||
+        $('title').first().text().replace(/\s+/g, ' ').trim() ||
+        null;
+    }
+  } catch {
+    // Optional title lookup
+  }
+
+  return { feedTitle, posts };
+}
+
 export async function fetchAndParseFeed(
   feedUrl: string,
   sourceSiteUrl: string,
@@ -1242,6 +1432,10 @@ export async function fetchAndParseFeed(
   }
 
   const xml = await fetchFeedXml(feedUrl);
+  if (isSitemapXml(xml, feedUrl)) {
+    return await parseSitemapFeed(xml, feedUrl, sourceSiteUrl);
+  }
+
   const feed = await rssParser.parseString(xml);
   const posts: ParsedFeedPost[] = [];
 
@@ -1603,6 +1797,31 @@ export async function discoverFeedFromUrl(
     } catch {
       // Ignore probe timeout/errors
     }
+  }
+
+  // Fallback: probe `/sitemap.xml` for public non-RSS publications (e.g. Beehiiv without RSS enabled)
+  try {
+    const sitemapCandidate = new URL('/sitemap.xml', resolvedHome).toString();
+    const probe = await fetch(sitemapCandidate, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': USER_AGENT },
+      signal: AbortSignal.timeout(6_000),
+    });
+    if (probe.ok) {
+      const xml = await probe.text();
+      if (isSitemapXml(xml, sitemapCandidate) && extractSitemapEntries(xml).length > 0) {
+        const foundUrl = probe.url || sitemapCandidate;
+        return {
+          feedUrl: foundUrl,
+          siteTitle: bestTitle,
+          siteUrl: resolvedHome,
+          sourceType: detectSourceTypeFromUrl(resolvedHome, foundUrl),
+        };
+      }
+    }
+  } catch {
+    // Ignore sitemap probe timeout/errors
   }
 
   return {

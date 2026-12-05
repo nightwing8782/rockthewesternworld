@@ -541,9 +541,15 @@ export function SourcesManager({
         {addMode === 'rss' ? (
           <>
             <p className="mt-2.5 text-sm font-serif text-[#57534E]">
-              Paste any blog homepage, Bluesky profile (
+              Paste any public blog, Beehiiv newsletter, Bluesky profile (
               <code className="font-mono text-xs">bsky.app/profile/…</code>), or
-              article URL to auto-detect its RSS/Atom feed.
+              article URL to auto-detect its RSS/Atom feed (or{' '}
+              <code className="font-mono text-xs">sitemap.xml</code> when RSS is
+              disabled).{' '}
+              <span className="text-[#78716C]">
+                For paywalled newsletters, switch to{' '}
+                <strong>Inbound Email Newsletter</strong>.
+              </span>
             </p>
 
             <div className="mt-4 flex flex-col gap-3 sm:flex-row">
@@ -662,10 +668,13 @@ export function SourcesManager({
                 ◆ How Inbound Email Newsletters Work
               </p>
               <p>
-                Use this for newsletters without a public RSS feed (such as{' '}
-                <strong>Beehiiv</strong>, <strong>Puck</strong>, paid{' '}
-                <strong>Substacks</strong>, or <strong>Patreon</strong>{' '}
-                dispatches).
+                Use this for <strong>paywalled</strong> newsletters and
+                member-only dispatches (such as <strong>Patreon</strong>,{' '}
+                <strong>Puck</strong>, or paid <strong>Substacks</strong>)
+                where full-text posts only arrive by email. Public non-RSS
+                newsletters (such as public <strong>Beehiiv</strong> sites) can
+                be added under <strong>RSS / Social Feed</strong> via{' '}
+                <code className="font-mono text-[11px]">sitemap.xml</code>.
               </p>
               <ol className="list-decimal pl-4 space-y-0.5">
                 <li>
