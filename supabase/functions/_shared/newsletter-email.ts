@@ -495,9 +495,10 @@ export function renderWelcomeEmail(opts: WelcomeEmailOptions): {
   text: string;
 } {
   const siteUrl = (opts.siteUrl || DEFAULT_SITE_URL).replace(/\/+$/, '');
+  const issueOneUrl = `${siteUrl}/never-good-enough/`;
   const archiveUrl = `${siteUrl}/archive/`;
   const aboutUrl = `${siteUrl}/about/`;
-  const subject = 'Welcome to Rock The Western World';
+  const subject = 'Welcome to Rock The Western World (Start with Issue #1)';
 
   const html = `<!DOCTYPE html>
 <html lang="en">
@@ -507,6 +508,11 @@ export function renderWelcomeEmail(opts: WelcomeEmailOptions): {
   <title>${escapeHtml(subject)}</title>
 </head>
 <body style="margin: 0; padding: 0; background-color: #F3EFEA; font-family: Georgia, 'Times New Roman', serif; color: #1C1917;">
+  <!-- Hidden Inbox Preheader -->
+  <div style="display: none; max-height: 0; overflow: hidden; opacity: 0; mso-hide: all;">
+    Glad you&rsquo;re here — start with Issue #1: Never Good Enough, and hit Reply anytime.&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
+  </div>
+
   <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #F3EFEA; padding: 28px 12px;">
     <tr>
       <td align="center">
@@ -527,33 +533,44 @@ export function renderWelcomeEmail(opts: WelcomeEmailOptions): {
                 Glad you&rsquo;re here.
               </h1>
               <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 1.75; color: #242120;">
-                Thank you for subscribing to <strong>Rock The Western World</strong>. You&rsquo;ll receive full issues straight in your inbox whenever a new piece is published — no filler, no algorithm, and no rigid content-mill schedule.
+                Thank you for subscribing to <strong>Rock The Western World</strong>. You&rsquo;ll receive full-text issues straight in your inbox whenever a new piece is published — no filler, no algorithm, and no rigid content-mill schedule.
               </p>
-              <p style="margin: 0 0 16px 0; font-size: 16px; line-height: 1.75; color: #242120;">
-                Right now, this letter is documenting a major turning point: stepping away from corporate life to build a second act in education — alongside the cultural criticism, reading logs, comics, records, and civic essays that have always lived on the broadsheet.
+              <p style="margin: 0 0 22px 0; font-size: 16px; line-height: 1.75; color: #242120;">
+                Through a new column called <strong>The Room Where It Happens</strong>, I&rsquo;m documenting my leap out of nineteen years of corporate life into public education — and exploring how work itself is changing in the age of AI — alongside the books, comics, music, and civic essays that have always lived on the broadsheet.
               </p>
-              <p style="margin: 0 0 24px 0; font-size: 16px; line-height: 1.75; color: #242120;">
-                If you ever want to respond to an issue, recommend a book, or trade notes on teaching and career pivots, <strong>just hit Reply</strong>. Every email comes straight to me.
-              </p>
-              <p style="margin: 0 0 24px 0; font-size: 16px; line-height: 1.75; color: #1C1917;">
-                — Dan Billings<br />
-                <span style="font-size: 13px; color: #66615C; font-style: italic;">Lexington, Kentucky</span>
-              </p>
-              <table role="presentation" border="0" cellspacing="0" cellpadding="0" style="margin: 8px 0 0 0;">
+
+              <!-- Start Here: Issue #1 Feature Box -->
+              <table role="presentation" width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 0 0 24px 0; background-color: #F2ECE1; border-left: 3px solid #B45309; border-top: 1px solid #DDD5C7; border-right: 1px solid #DDD5C7; border-bottom: 1px solid #DDD5C7;">
                 <tr>
-                  <td style="background-color: #1E40AF;">
-                    <a href="${escapeHtml(archiveUrl)}" target="_blank" style="display: inline-block; padding: 12px 22px; font-family: Helvetica, Arial, sans-serif; font-size: 11px; font-weight: 700; color: #FAF8F5; text-decoration: none; text-transform: uppercase; letter-spacing: 0.16em;">
-                      Explore the Issue Archive &rarr;
-                    </a>
-                  </td>
-                  <td style="width: 12px;"></td>
-                  <td style="border: 1px solid #1C1917;">
-                    <a href="${escapeHtml(aboutUrl)}" target="_blank" style="display: inline-block; padding: 11px 20px; font-family: Helvetica, Arial, sans-serif; font-size: 11px; font-weight: 700; color: #1C1917; text-decoration: none; text-transform: uppercase; letter-spacing: 0.16em;">
-                      About This Chapter
+                  <td style="padding: 18px 20px;">
+                    <p style="margin: 0 0 6px 0; font-family: Helvetica, Arial, sans-serif; font-size: 10px; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; color: #B45309;">
+                      ◆ START HERE · ISSUE NO. 1
+                    </p>
+                    <p style="margin: 0 0 6px 0; font-size: 19px; font-weight: 700; color: #1C1917; line-height: 1.3;">
+                      <a href="${escapeHtml(issueOneUrl)}" target="_blank" style="color: #1C1917; text-decoration: none;">Never Good Enough</a>
+                    </p>
+                    <p style="margin: 0 0 14px 0; font-size: 14px; line-height: 1.6; color: #44403C; font-style: italic;">
+                      Why I walked away from nineteen years of corporate life, endless sign-offs, and the &ldquo;what about X?&rdquo; grind.
+                    </p>
+                    <a href="${escapeHtml(issueOneUrl)}" target="_blank" style="display: inline-block; padding: 10px 18px; background-color: #1E40AF; color: #FAF8F5; font-family: Helvetica, Arial, sans-serif; font-size: 11px; font-weight: 700; letter-spacing: 0.15em; text-transform: uppercase; text-decoration: none;">
+                      Read Issue #1 &rarr;
                     </a>
                   </td>
                 </tr>
               </table>
+
+              <p style="margin: 0 0 22px 0; font-size: 16px; line-height: 1.75; color: #242120;">
+                <strong>One quick favor:</strong> hit <strong>Reply</strong> and tell me what you&rsquo;re working on — or if you&rsquo;ve ever stared down a career pivot yourself. Every reply lands straight in my personal inbox, and I read every one.
+              </p>
+              <p style="margin: 0 0 20px 0; font-size: 16px; line-height: 1.75; color: #1C1917;">
+                — Dan Billings<br />
+                <span style="font-size: 13px; color: #66615C; font-style: italic;">Lexington, Kentucky</span>
+              </p>
+              <p style="margin: 0; font-family: Helvetica, Arial, sans-serif; font-size: 12px; color: #66615C;">
+                <a href="${escapeHtml(archiveUrl)}" target="_blank" style="color: #1E40AF; text-decoration: underline;">Browse the Issue Archive</a>
+                &nbsp;&middot;&nbsp;
+                <a href="${escapeHtml(aboutUrl)}" target="_blank" style="color: #44403C; text-decoration: underline;">About This Chapter</a>
+              </p>
             </td>
           </tr>
           <tr>
@@ -574,15 +591,19 @@ export function renderWelcomeEmail(opts: WelcomeEmailOptions): {
     '',
     "Glad you're here.",
     '',
-    "Thank you for subscribing to Rock The Western World. You'll receive full issues straight in your inbox whenever a new piece is published — no filler, no algorithm, and no rigid schedule.",
+    "Thank you for subscribing to Rock The Western World. You'll receive full-text issues straight in your inbox whenever a new piece is published — no filler, no algorithm, and no rigid schedule.",
     '',
-    'Right now, this letter is documenting a major turning point: stepping away from corporate life to build a second act in education — alongside the cultural criticism, reading logs, comics, records, and civic essays that have always lived on the broadsheet.',
+    "Through a new column called The Room Where It Happens, I'm documenting my leap out of nineteen years of corporate life into public education — and exploring how work itself is changing in the age of AI — alongside the books, comics, music, and civic essays that have always lived on the broadsheet.",
     '',
-    'If you ever want to respond to an issue, recommend a book, or trade notes on teaching and career pivots, just hit Reply. Every email comes straight to me.',
+    'START HERE — ISSUE NO. 1: Never Good Enough',
+    'Why I walked away from nineteen years of corporate life, endless sign-offs, and the "what about X?" grind.',
+    issueOneUrl,
+    '',
+    "One quick favor: hit Reply and tell me what you're working on — or if you've ever stared down a career pivot yourself. Every reply lands straight in my personal inbox.",
     '',
     '— Dan Billings (Lexington, KY)',
     '',
-    `Explore the archive: ${archiveUrl}`,
+    `Browse the archive: ${archiveUrl}`,
     `About this chapter: ${aboutUrl}`,
     `Unsubscribe: ${opts.unsubscribeUrl}`,
   ].join('\n');

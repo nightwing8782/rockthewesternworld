@@ -43,7 +43,7 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
 
           <div className="flex items-center gap-4 sm:gap-5">
             <Link
-              href="/#subscribe"
+              href="/subscribe"
               data-umami-event="Navigation: Subscribe"
               className="px-2.5 py-1 bg-[#1C1917] hover:bg-[#1E40AF] text-[#FAF8F5] transition-colors font-display tracking-[0.14em] uppercase text-[10px] font-bold"
             >
