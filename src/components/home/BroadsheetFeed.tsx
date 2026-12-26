@@ -91,6 +91,7 @@ function BroadsheetCardImage({
 export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) {
   const [entries, setEntries] = useState<Entry[]>(initialEntries);
   const [leadImageError, setLeadImageError] = useState(false);
+  const [leadImageIsPortrait, setLeadImageIsPortrait] = useState(false);
   const searchParams = useSearchParams();
   const selectedCategory = searchParams.get('category');
   const selectedDesk = searchParams.get('desk');
@@ -379,18 +380,39 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                         href={`/${leadFeature.slug}`}
                         data-umami-event="Story Click: Lead Feature"
                         data-umami-event-slug={leadFeature.slug}
-                        className="block mb-5 overflow-hidden border border-[#DDD5C7] bg-[#F2ECE1] group w-full aspect-[16/9] max-h-[360px]"
+                        className={
+                          leadImageIsPortrait
+                            ? 'flex items-center justify-center mb-5 p-4 sm:p-6 overflow-hidden border border-[#DDD5C7] bg-[#F2ECE1] group w-full'
+                            : 'block mb-5 overflow-hidden border border-[#DDD5C7] bg-[#F2ECE1] group w-full aspect-[16/9] max-h-[380px]'
+                        }
                       >
                         <img
                           src={getCoverUrl(leadFeature)}
                           alt={leadFeature.metadata?.credit_title || leadFeature.title || ''}
-                          width={800}
-                          height={450}
                           fetchPriority="high"
                           decoding="async"
                           referrerPolicy="no-referrer"
+                          onLoad={(e) => {
+                            const img = e.currentTarget;
+                            if (img.naturalWidth > 0 && img.naturalHeight >= img.naturalWidth * 0.95) {
+                              setLeadImageIsPortrait(true);
+                            } else {
+                              setLeadImageIsPortrait(false);
+                            }
+                          }}
                           onError={() => setLeadImageError(true)}
-                          className="w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300"
+                          className={
+                            leadImageIsPortrait
+                              ? 'max-h-[440px] w-auto max-w-full object-contain border border-[#1C1917]/20 shadow-md group-hover:scale-[1.01] transition-transform duration-300'
+                              : 'w-full h-full object-cover group-hover:scale-[1.01] transition-transform duration-300'
+                          }
+                          style={
+                            !leadImageIsPortrait && leadFeature.metadata?.focal_point
+                              ? {
+                                  objectPosition: `${leadFeature.metadata.focal_point.x}% ${leadFeature.metadata.focal_point.y}%`,
+                                }
+                              : undefined
+                          }
                         />
                       </Link>
                     )

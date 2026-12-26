@@ -26,6 +26,7 @@ export default function ArticleHeroImage({
   imageCredit,
 }: ArticleHeroImageProps) {
   const [hasError, setHasError] = useState(false);
+  const [isPortrait, setIsPortrait] = useState(false);
 
   if (!src || hasError) return null;
 
@@ -33,13 +34,33 @@ export default function ArticleHeroImage({
 
   return (
     <figure className="my-8">
-      <img
-        src={src}
-        alt={alt}
-        referrerPolicy="no-referrer"
-        onError={() => setHasError(true)}
-        className="w-full max-h-[460px] object-cover border border-[#DDD5C7] shadow-xs"
-      />
+      <div
+        className={
+          isPortrait
+            ? 'flex items-center justify-center p-4 sm:p-6 bg-[#F2ECE1] border border-[#DDD5C7]'
+            : ''
+        }
+      >
+        <img
+          src={src}
+          alt={alt}
+          referrerPolicy="no-referrer"
+          onLoad={(e) => {
+            const img = e.currentTarget;
+            if (img.naturalWidth > 0 && img.naturalHeight >= img.naturalWidth * 0.95) {
+              setIsPortrait(true);
+            } else {
+              setIsPortrait(false);
+            }
+          }}
+          onError={() => setHasError(true)}
+          className={
+            isPortrait
+              ? 'max-h-[560px] w-auto max-w-full object-contain border border-[#1C1917]/20 shadow-md'
+              : 'w-full max-h-[480px] object-cover border border-[#DDD5C7] shadow-xs'
+          }
+        />
+      </div>
       {hasAnyCredit && (
         <figcaption className="mt-2.5 text-[12px] text-[#57534E] font-serif text-center flex flex-wrap items-center justify-center gap-1.5 leading-relaxed">
           {caption && (
