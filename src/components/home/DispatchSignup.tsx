@@ -113,10 +113,10 @@ export default function DispatchSignup({
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
               <Link
-                href="/?category=Field%20Notes%20in%20Education"
+                href="/?category=The%20Room%20Where%20It%20Happens"
                 className="text-[#B45309] hover:text-[#1C1917] transition-colors"
               >
-                Field Notes in Education
+                The Room Where It Happens
               </Link>
               <Link
                 href="/archive"

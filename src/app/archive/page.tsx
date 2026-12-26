@@ -9,7 +9,7 @@ import { ArrowLeft } from 'lucide-react';
 export const metadata: Metadata = {
   title: 'Issue Archive | Rock The Western World',
   description:
-    'Browse every published issue, Field Notes in Education dispatch, cultural essay, and review from Rock The Western World.',
+    'Browse every published issue, The Room Where It Happens dispatch, cultural essay, and review from Rock The Western World.',
 };
 
 export default async function ArchivePage() {
@@ -36,7 +36,7 @@ export default async function ArchivePage() {
             The Issue Archive
           </h1>
           <p className="font-serif italic text-base text-[#44403C]">
-            Every newsletter issue, Field Note in Education, review, and broadsheet essay — searchable and open to all.
+            Every newsletter issue, The Room Where It Happens dispatch, review, and broadsheet essay — searchable and open to all.
           </p>
         </div>
 

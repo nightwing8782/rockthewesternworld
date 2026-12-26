@@ -190,10 +190,10 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
       )
   );
 
-  const educationEntries = entries.filter(
-    (e) =>
-      (e.metadata?.category || '').toLowerCase().trim() === 'field notes in education'
-  );
+  const educationEntries = entries.filter((e) => {
+    const cat = (e.metadata?.category || '').toLowerCase().trim();
+    return cat === 'the room where it happens' || cat === 'field notes in education';
+  });
 
   const logbookEntries = entries.filter(
     (e) =>
@@ -202,6 +202,7 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
       e.entry_type === 'music_review' ||
       e.entry_type === 'podcast_review' ||
       [
+        'The Room Where It Happens',
         'Field Notes in Education',
         'A Literal Corner',
         'A Foray into Fiction',
@@ -427,12 +428,12 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                 </div>
               </article>
 
-              {/* Right 1/3 Column: Field Notes in Education Spotlight & Recent Issues */}
+              {/* Right 1/3 Column: The Room Where It Happens Spotlight & Recent Issues */}
               <aside className="lg:col-span-4 flex flex-col justify-start gap-6">
                 {/* Education & Career Change Spotlight */}
                 <div className="bg-[#F2ECE1] p-4 sm:p-5 border border-[#DDD5C7]">
                   <div className="flex items-center justify-between text-[11px] font-display font-bold uppercase tracking-[0.2em] text-[#B45309] border-b border-[#DDD5C7] pb-2 mb-3">
-                    <span>FIELD NOTES IN EDUCATION</span>
+                    <span>THE ROOM WHERE IT HAPPENS</span>
                     <span>◆</span>
                   </div>
 
@@ -463,10 +464,10 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                         </Link>
                       ))}
                       <Link
-                        href="/?category=Field%20Notes%20in%20Education"
+                        href="/?category=The%20Room%20Where%20It%20Happens"
                         className="inline-block pt-1 text-[11px] font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:text-[#1C1917]"
                       >
-                        All Education Dispatches →
+                        All Dispatches in This Column →
                       </Link>
                     </div>
                   ) : (

@@ -10,7 +10,7 @@ export type SubCategory =
   | 'The Multiplex'
   | 'The Happy Medium'
   // The Logbook
-  | 'Field Notes in Education'
+  | 'The Room Where It Happens'
   | 'A Literal Corner'
   | 'A Foray into Fiction'
   | 'Listen, My Friends'
@@ -44,9 +44,9 @@ export const EDITORIAL_DESKS: DeskDefinition[] = [
   {
     id: 'logbook',
     title: 'THE LOGBOOK',
-    tagline: 'Education & career change, literature, music, and personal dispatches',
+    tagline: 'Work, education, literature, music, and personal dispatches',
     categories: [
-      'Field Notes in Education',
+      'The Room Where It Happens',
       'A Literal Corner',
       'A Foray into Fiction',
       'Listen, My Friends',

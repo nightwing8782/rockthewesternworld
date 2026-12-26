@@ -21,7 +21,7 @@ type ArchiveFilter =
 const FILTER_OPTIONS: { id: ArchiveFilter; label: string }[] = [
   { id: 'all', label: 'All Dispatches' },
   { id: 'issues', label: 'Numbered Issues' },
-  { id: 'education', label: 'Field Notes in Education' },
+  { id: 'education', label: 'The Room Where It Happens' },
   { id: 'commonwealth', label: 'The Commonwealth' },
   { id: 'gallery', label: 'The Gallery' },
   { id: 'logbook', label: 'The Logbook' },
@@ -101,7 +101,11 @@ export default function ArchiveIndex({ initialEntries }: ArchiveIndexProps) {
       if (activeFilter === 'issues' && !e.metadata?.issue_number && !e.metadata?.is_newsletter_issue) {
         return false;
       }
-      if (activeFilter === 'education' && cat !== 'field notes in education') {
+      if (
+        activeFilter === 'education' &&
+        cat !== 'the room where it happens' &&
+        cat !== 'field notes in education'
+      ) {
         return false;
       }
       if (
@@ -124,6 +128,7 @@ export default function ArchiveIndex({ initialEntries }: ArchiveIndexProps) {
         desk !== 'logbook' &&
         !['book_review', 'music_review', 'podcast_review'].includes(e.entry_type) &&
         ![
+          'the room where it happens',
           'field notes in education',
           'a literal corner',
           'a foray into fiction',
@@ -230,7 +235,7 @@ export default function ArchiveIndex({ initialEntries }: ArchiveIndexProps) {
             {activeFilter === 'issues'
               ? 'No numbered issues have been published yet — once Issue #1 is published, numbered issues will appear here.'
               : activeFilter === 'education'
-                ? 'The first Field Notes in Education dispatch is on the way. Subscribe below to receive it in your inbox.'
+                ? 'The first dispatch in The Room Where It Happens is on the way. Subscribe below to receive it in your inbox.'
                 : 'Try clearing your search term or selecting a different beat.'}
           </p>
           <button

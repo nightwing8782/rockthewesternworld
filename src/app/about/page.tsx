@@ -63,7 +63,7 @@ export default function AboutPage() {
           <div className="p-5 bg-[#F2ECE1] border border-[#DDD5C7]">
             <div className="flex items-center gap-2 text-xs font-display font-bold uppercase tracking-wider text-[#B45309] mb-2">
               <GraduationCap className="w-4 h-4 text-[#1E40AF]" />
-              <span>Field Notes in Education</span>
+              <span>The Room Where It Happens</span>
             </div>
             <p className="text-sm leading-relaxed text-[#3A352F]">
               Candid dispatches on pivoting from corporate work into education — training, pedagogy, classroom realities, and lessons learned in real time.
