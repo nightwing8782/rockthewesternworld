@@ -197,6 +197,16 @@ export default function TipTapEditor({
       .run();
   };
 
+  // Lock background page scroll while in distraction-free mode
+  useEffect(() => {
+    if (!isDistractionFree) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isDistractionFree]);
+
   if (!editor) {
     return (
       <div className="min-h-[420px] flex items-center justify-center text-xs font-display uppercase tracking-widest text-[#44403C]">
@@ -206,48 +216,51 @@ export default function TipTapEditor({
   }
 
   return (
-    <>
-      {/* Distraction-Free Writing Sanctuary */}
-      {isDistractionFree && (
-        <div className="fixed inset-0 z-50 bg-[#FAF8F5] text-[#242120] flex flex-col overflow-y-auto">
-          {/* Zen Header */}
-          <header className="w-full border-b border-[#DDD5C7] bg-[#FAF8F5]/90 backdrop-blur-xs sticky top-0 z-10 py-3 px-6 sm:px-12 flex items-center justify-between">
-            <div className="flex items-center gap-3 text-xs font-serif text-[#66615C]">
-              <span className="font-display font-bold uppercase tracking-widest text-[#1C1917]">
-                Distraction-Free Broadsheet
-              </span>
-              <span>◆</span>
-              <span className="font-semibold text-[#1C1917]">{wordCount} words</span>
-              <span>·</span>
-              <span>~{readingTime} min read</span>
-              {sessionWordsDelta > 0 && (
-                <>
-                  <span>·</span>
-                  <span className="text-emerald-700 font-medium">+{sessionWordsDelta} penned this session</span>
-                </>
-              )}
-            </div>
+    <div
+      className={
+        isDistractionFree
+          ? 'fixed inset-0 z-50 bg-[#FAF8F5] text-[#242120] flex flex-col overflow-y-auto'
+          : 'border border-[#DDD5C7] bg-[#FAF8F5]'
+      }
+    >
+      {/* Distraction-Free Header (shown only in Focus Mode) */}
+      {isDistractionFree ? (
+        <header className="w-full border-b border-[#DDD5C7] bg-[#FAF8F5]/95 backdrop-blur-xs sticky top-0 z-10 py-3 px-6 sm:px-12 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3 text-xs font-serif text-[#66615C] flex-wrap">
+            <span className="font-display font-bold uppercase tracking-widest text-[#1C1917]">
+              Distraction-Free Broadsheet
+            </span>
+            <span>◆</span>
+            <span className="font-semibold text-[#1C1917]">
+              {wordCount} {wordCount === 1 ? 'word' : 'words'}
+            </span>
+            <span>·</span>
+            <span>~{readingTime} min read</span>
+            {sessionWordsDelta > 0 && (
+              <>
+                <span>·</span>
+                <span className="text-emerald-700 font-medium">
+                  +{sessionWordsDelta} penned this session
+                </span>
+              </>
+            )}
+          </div>
 
-            <button
-              type="button"
-              onClick={() => setIsDistractionFree(false)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#DDD5C7] rounded text-xs font-display font-bold uppercase tracking-wider text-[#1C1917] transition-colors cursor-pointer"
-            >
-              <Minimize2 className="w-3.5 h-3.5" />
-              <span>Exit Focus (Esc)</span>
-            </button>
-          </header>
-
-          {/* Zen Body Canvas */}
-          <main className="flex-1 w-full max-w-[720px] mx-auto px-6 py-12 sm:py-16">
-            <EditorContent editor={editor} />
-          </main>
-        </div>
-      )}
-
-      <div className="border border-[#DDD5C7] bg-[#FAF8F5]">
-      {/* Deco Toolbar (iPadOS Touch-Swipeable & Min 40px Touch Targets) */}
-      <div className="flex items-center gap-1 p-2 bg-[#F2ECE1] border-b border-[#DDD5C7] text-[#242120] overflow-x-auto no-scrollbar touch-pan-x flex-nowrap shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setIsDistractionFree(false);
+              editor.commands.focus();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#FAF8F5] hover:bg-[#F2ECE1] border border-[#DDD5C7] rounded text-xs font-display font-bold uppercase tracking-wider text-[#1C1917] transition-colors cursor-pointer shrink-0"
+          >
+            <Minimize2 className="w-3.5 h-3.5" />
+            <span>Exit Focus (Esc)</span>
+          </button>
+        </header>
+      ) : (
+        /* Deco Toolbar (iPadOS Touch-Swipeable & Min 40px Touch Targets) */
+        <div className="flex items-center gap-1 p-2 bg-[#F2ECE1] border-b border-[#DDD5C7] text-[#242120] overflow-x-auto no-scrollbar touch-pan-x flex-nowrap shrink-0">
         <button
           type="button"
           onClick={() => editor.chain().focus().toggleBold().run()}
@@ -404,7 +417,10 @@ export default function TipTapEditor({
 
         <button
           type="button"
-          onClick={() => setIsDistractionFree(true)}
+          onClick={() => {
+            setIsDistractionFree(true);
+            editor.commands.focus();
+          }}
           className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#FAF8F5] hover:bg-[#DDD5C7] border border-[#DDD5C7] rounded text-xs font-display uppercase tracking-wider font-bold text-[#1C1917] transition-colors cursor-pointer shrink-0"
           title="Distraction-Free Broadsheet Mode"
         >
@@ -412,45 +428,53 @@ export default function TipTapEditor({
           <span className="hidden sm:inline">Focus Mode</span>
         </button>
       </div>
+      )}
 
-        {/* Editor Body */}
-        <div className="p-6 sm:p-8 bg-[#FAF8F5]">
-          <EditorContent editor={editor} />
-        </div>
+      {/* Single Persistent Editor Body (never unmounts when toggling Focus Mode) */}
+      <div
+        className={
+          isDistractionFree
+            ? 'flex-1 w-full max-w-[720px] mx-auto px-6 py-12 sm:py-16'
+            : 'p-6 sm:p-8 bg-[#FAF8F5]'
+        }
+      >
+        <EditorContent editor={editor} />
+      </div>
 
-        {/* Empty Draft Prompt Tray (Inviting starting points) */}
-        {wordCount === 0 && (
-          <div className="mx-6 sm:mx-8 mb-6 p-4 bg-[#F2ECE1]/60 border border-[#DDD5C7] rounded font-serif">
-            <div className="flex items-center gap-2 mb-2.5">
-              <Sparkles className="w-4 h-4 text-[#B45309]" />
-              <h5 className="text-xs font-display font-bold uppercase tracking-wider text-[#1C1917]">
-                Begin With An Editorial Inquiry
-              </h5>
-              <span className="text-[11px] text-[#78716C] italic">
-                (Click to seed your draft)
-              </span>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {EDITORIAL_PROMPTS.map((item) => (
-                <button
-                  key={item.title}
-                  type="button"
-                  onClick={() => handleApplyPrompt(item.prompt)}
-                  className="p-2.5 text-left bg-white hover:bg-[#FAF8F5] border border-[#DDD5C7] rounded transition-colors group cursor-pointer"
-                >
-                  <span className="text-[10px] font-display font-bold uppercase tracking-widest text-[#1E40AF] block mb-0.5">
-                    {item.title}
-                  </span>
-                  <span className="text-xs italic text-[#44403C] group-hover:text-[#1C1917] leading-relaxed">
-                    "{item.prompt}"
-                  </span>
-                </button>
-              ))}
-            </div>
+      {/* Empty Draft Prompt Tray (Inviting starting points) */}
+      {!isDistractionFree && wordCount === 0 && (
+        <div className="mx-6 sm:mx-8 mb-6 p-4 bg-[#F2ECE1]/60 border border-[#DDD5C7] rounded font-serif">
+          <div className="flex items-center gap-2 mb-2.5">
+            <Sparkles className="w-4 h-4 text-[#B45309]" />
+            <h5 className="text-xs font-display font-bold uppercase tracking-wider text-[#1C1917]">
+              Begin With An Editorial Inquiry
+            </h5>
+            <span className="text-[11px] text-[#78716C] italic">
+              (Click to seed your draft)
+            </span>
           </div>
-        )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {EDITORIAL_PROMPTS.map((item) => (
+              <button
+                key={item.title}
+                type="button"
+                onClick={() => handleApplyPrompt(item.prompt)}
+                className="p-2.5 text-left bg-white hover:bg-[#FAF8F5] border border-[#DDD5C7] rounded transition-colors group cursor-pointer"
+              >
+                <span className="text-[10px] font-display font-bold uppercase tracking-widest text-[#1E40AF] block mb-0.5">
+                  {item.title}
+                </span>
+                <span className="text-xs italic text-[#44403C] group-hover:text-[#1C1917] leading-relaxed">
+                  &ldquo;{item.prompt}&rdquo;
+                </span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
-        {/* Phase 1 Authoring Companion Bar (Footer Ledger) */}
+      {/* Phase 1 Authoring Companion Bar (Footer Ledger) */}
+      {!isDistractionFree && (
         <div className="px-4 sm:px-6 py-2.5 bg-[#F2ECE1] border-t border-[#DDD5C7] flex flex-wrap items-center justify-between gap-3 text-xs font-serif text-[#66615C]">
           <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
             <span className="font-semibold text-[#1C1917]">
@@ -489,7 +513,7 @@ export default function TipTapEditor({
             </span>
           </div>
         </div>
-      </div>
-    </>
+      )}
+    </div>
   );
 }
