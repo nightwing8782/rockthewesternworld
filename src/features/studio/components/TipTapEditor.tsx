@@ -136,15 +136,43 @@ export default function TipTapEditor({
   // Essay Milestones Indicator
   const essayMilestone = useMemo(() => {
     if (wordCount < 300) {
-      return { label: 'Sketch / Working Thought', target: 300, pct: Math.min(100, Math.round((wordCount / 300) * 100)) };
+      return {
+        label: 'Sketch / Working Thought',
+        nextLabel: 'Draft Outline',
+        wordsRemaining: 300 - wordCount,
+        pct: Math.min(100, Math.round((wordCount / 300) * 100)),
+      };
     }
     if (wordCount < 800) {
-      return { label: 'Draft Outline', target: 800, pct: Math.min(100, Math.round((wordCount / 800) * 100)) };
+      return {
+        label: 'Draft Outline',
+        nextLabel: 'Broadsheet Dispatch',
+        wordsRemaining: 800 - wordCount,
+        pct: Math.min(100, Math.round(((wordCount - 300) / (800 - 300)) * 100)),
+      };
     }
     if (wordCount < 1500) {
-      return { label: 'Broadsheet Dispatch', target: 1500, pct: Math.min(100, Math.round((wordCount / 1500) * 100)) };
+      return {
+        label: 'Broadsheet Dispatch',
+        nextLabel: 'Archival Feature Essay',
+        wordsRemaining: 1500 - wordCount,
+        pct: Math.min(100, Math.round(((wordCount - 800) / (1500 - 800)) * 100)),
+      };
     }
-    return { label: 'Archival Feature Essay', target: 2500, pct: Math.min(100, Math.round((wordCount / 2500) * 100)) };
+    if (wordCount < 2500) {
+      return {
+        label: 'Archival Feature Essay',
+        nextLabel: 'Longform Benchmark (2,500)',
+        wordsRemaining: 2500 - wordCount,
+        pct: Math.min(100, Math.round(((wordCount - 1500) / (2500 - 1500)) * 100)),
+      };
+    }
+    return {
+      label: 'Archival Feature Essay',
+      nextLabel: null,
+      wordsRemaining: 0,
+      pct: 100,
+    };
   }, [wordCount]);
 
   // Thoughtful Prompts for Empty Drafts
@@ -498,18 +526,32 @@ export default function TipTapEditor({
           </div>
 
           {/* Essay Milestone Meter */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-display font-bold uppercase tracking-wider text-[#1C1917]">
               {essayMilestone.label}
             </span>
-            <div className="w-20 sm:w-24 h-1.5 bg-[#DDD5C7] rounded-full overflow-hidden">
+            <div className="w-16 sm:w-20 h-1.5 bg-[#DDD5C7] rounded-full overflow-hidden">
               <div
                 className="h-full bg-[#1E40AF] transition-all duration-300"
                 style={{ width: `${essayMilestone.pct}%` }}
               />
             </div>
-            <span className="text-[10px] font-mono text-[#78716C]">
-              {essayMilestone.pct}%
+            <span className="text-[11px] font-serif text-[#66615C]">
+              {essayMilestone.nextLabel ? (
+                <>
+                  <strong className="font-mono text-[#1C1917]">
+                    {essayMilestone.wordsRemaining.toLocaleString()}
+                  </strong>{' '}
+                  {essayMilestone.wordsRemaining === 1 ? 'word' : 'words'} to{' '}
+                  <span className="font-semibold text-[#1E40AF]">
+                    {essayMilestone.nextLabel}
+                  </span>
+                </>
+              ) : (
+                <span className="font-semibold text-emerald-700">
+                  Longform benchmark reached ✓
+                </span>
+              )}
             </span>
           </div>
         </div>
