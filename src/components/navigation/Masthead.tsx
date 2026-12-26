@@ -17,19 +17,43 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
     <header className="w-full bg-[#FAF8F5] border-b border-[#DDD5C7]">
       <div className="max-w-6xl mx-auto px-4 sm:px-8 lg:px-12">
         {/* Top Utility Row */}
-        <div className="flex items-center justify-between text-[13px] tracking-wider text-[#44403C] py-2.5 border-b border-[#DDD5C7]/70 font-medium">
-          <Link
-            href="/"
-            className="hover:text-[#1C1917] transition-colors font-display tracking-[0.15em] uppercase text-xs font-bold"
-          >
-            Rock The Western World
-          </Link>
+        <div className="flex flex-wrap items-center justify-between gap-y-2 text-[13px] tracking-wider text-[#44403C] py-2.5 border-b border-[#DDD5C7]/70 font-medium">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <Link
+              href="/"
+              className="hover:text-[#1C1917] transition-colors font-display tracking-[0.15em] uppercase text-xs font-bold"
+            >
+              Front Page
+            </Link>
+            <Link
+              href="/archive"
+              data-umami-event="Navigation: Archive"
+              className="hover:text-[#1E40AF] transition-colors font-display tracking-[0.15em] uppercase text-xs font-bold"
+            >
+              Archive
+            </Link>
+            <Link
+              href="/about"
+              data-umami-event="Navigation: About"
+              className="hover:text-[#1E40AF] transition-colors font-display tracking-[0.15em] uppercase text-xs font-bold"
+            >
+              About
+            </Link>
+          </div>
 
-          <div className="flex items-center space-x-5">
+          <div className="flex items-center gap-4 sm:gap-5">
+            <Link
+              href="/#subscribe"
+              data-umami-event="Navigation: Subscribe"
+              className="px-2.5 py-1 bg-[#1C1917] hover:bg-[#1E40AF] text-[#FAF8F5] transition-colors font-display tracking-[0.14em] uppercase text-[10px] font-bold"
+            >
+              Subscribe
+            </Link>
+
             <Link
               href="/trophy-room"
               data-umami-event="Navigation: Trophy Room"
-              className="flex items-center gap-1.5 text-[#44403C] hover:text-[#B45309] transition-colors tracking-[0.15em] uppercase text-xs font-bold"
+              className="hidden sm:flex items-center gap-1.5 text-[#44403C] hover:text-[#B45309] transition-colors tracking-[0.15em] uppercase text-xs font-bold"
               title="The Trophy Room (Reading Suite)"
             >
               <span>🏆 Trophy Room</span>

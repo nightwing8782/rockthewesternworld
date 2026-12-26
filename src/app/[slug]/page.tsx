@@ -39,6 +39,7 @@ import Masthead from '@/components/navigation/Masthead';
 import ArticleHeroImage from '@/components/article/ArticleHeroImage';
 import TypographicOrnamentView from '@/features/studio/components/media/TypographicOrnaments';
 import CommentsSection from '@/components/article/CommentsSection';
+import DispatchSignup from '@/components/home/DispatchSignup';
 import Link from 'next/link';
 import { ArrowLeft, Star, Book, BookOpen, Music, Radio, ChevronRight, GitFork, Compass, Bookmark, Award, ArrowUpRight, Tag } from 'lucide-react';
 import type { Metadata } from 'next';
@@ -260,7 +261,12 @@ export default async function BlogPostPage({ params }: PageProps) {
         </Link>
 
         {/* Section Kicker */}
-        <div className="flex items-center gap-2 mb-3">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
+          {metadata.issue_number && (
+            <span className="px-2 py-0.5 bg-[#1C1917] text-[#D4AF37] text-[10px] font-display font-bold uppercase tracking-[0.2em]">
+              ISSUE NO. {metadata.issue_number}
+            </span>
+          )}
           <span className="text-xs font-display font-bold uppercase tracking-[0.22em] text-[#1E40AF]">
             {metadata.kicker || metadata.desk?.toUpperCase() || 'ESSAY & CRITIQUE'}
           </span>
@@ -586,6 +592,9 @@ export default async function BlogPostPage({ params }: PageProps) {
             ◆ ◆ ◆
           </div>
         </div>
+
+        {/* End-of-Issue Newsletter Signup CTA */}
+        <DispatchSignup variant="inline" source="article" />
 
         {/* Reader Discussion & Comments */}
         <CommentsSection slug={slug} title={title || ''} />

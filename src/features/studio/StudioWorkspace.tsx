@@ -101,6 +101,11 @@ export function StudioWorkspace({
   } = state;
 
   const isLiveActive = entryStatus === 'published';
+  const suggestedNextIssueNumber =
+    publishedEntries.reduce(
+      (max, entry) => Math.max(max, Number(entry.metadata?.issue_number || 0)),
+      0
+    ) + 1;
 
   return (
     <div className="max-w-7xl mx-auto px-3 sm:px-8 py-4 sm:py-6 w-full flex-1 flex gap-6 lg:gap-8">
@@ -135,9 +140,19 @@ export function StudioWorkspace({
           {/* Live Status Banner */}
           {isLiveActive && activeEntry?.slug && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 font-serif rounded">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>Live on Public Broadsheet.</span>
+                {metadata.issue_number && (
+                  <span className="px-2 py-0.5 bg-[#1C1917] text-[#D4AF37] rounded text-[10px] font-display font-bold uppercase tracking-wider">
+                    Issue #{metadata.issue_number}
+                  </span>
+                )}
+                {metadata.newsletter_sent_at && (
+                  <span className="px-2 py-0.5 bg-emerald-100 border border-emerald-300 text-emerald-800 rounded text-[10px] font-display font-bold uppercase tracking-wider">
+                    Sent {new Date(metadata.newsletter_sent_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                  </span>
+                )}
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <Link
@@ -154,7 +169,7 @@ export function StudioWorkspace({
                   className="inline-flex items-center gap-1 px-2.5 py-1 bg-[#1C1917] hover:bg-[#1E40AF] text-[#FAF8F5] rounded text-[10px] font-display font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-xs"
                 >
                   <Mail className="w-3 h-3 text-[#D4AF37]" />
-                  <span>Dispatch Email</span>
+                  <span>{metadata.newsletter_sent_at ? 'Newsletter Studio' : 'Send Newsletter'}</span>
                 </button>
                 <button
                   type="button"
@@ -197,7 +212,7 @@ export function StudioWorkspace({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-[#E5DFC5]">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-[#E5DFC5]">
               <div>
                 <label className="block text-[10px] font-display font-bold uppercase tracking-widest text-[#B45309] mb-1">
                   EDITORIAL DESK
@@ -235,6 +250,45 @@ export function StudioWorkspace({
                     </option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[10px] font-display font-bold uppercase tracking-widest text-[#B45309]">
+                    NEWSLETTER ISSUE #
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMetadata((prev) => ({
+                        ...prev,
+                        issue_number: suggestedNextIssueNumber,
+                        is_newsletter_issue: true,
+                      }));
+                      setSaveStatus('unsaved');
+                    }}
+                    className="text-[10px] font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:underline cursor-pointer"
+                  >
+                    Assign #{suggestedNextIssueNumber}
+                  </button>
+                </div>
+                <input
+                  type="number"
+                  min={1}
+                  value={metadata.issue_number ?? ''}
+                  onChange={(e) => {
+                    const raw = e.target.value.trim();
+                    const parsed = raw && /^\d+$/.test(raw) ? Number.parseInt(raw, 10) : undefined;
+                    setMetadata((prev) => ({
+                      ...prev,
+                      issue_number: parsed,
+                      is_newsletter_issue: Boolean(parsed),
+                    }));
+                    setSaveStatus('unsaved');
+                  }}
+                  placeholder={`Optional (next: #${suggestedNextIssueNumber})`}
+                  className="w-full text-xs font-mono bg-[#FAF8F5] border border-[#E5DFC5] rounded px-2.5 py-1.5 text-[#1C1917] focus:outline-[#1E40AF]"
+                />
               </div>
             </div>
           </div>
@@ -381,15 +435,34 @@ export function StudioWorkspace({
         <DispatchModal
           isOpen={isDispatchOpen}
           onClose={() => setIsDispatchOpen(false)}
+          entryId={activeEntry?.id || null}
           title={title}
           slug={
             activeEntry?.slug ||
             (title ? title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : 'untitled')
           }
           kicker={metadata.kicker || 'EDITORIAL DISPATCH'}
-          excerpt={metadata.excerpt || ''}
+          category={selectedCategory}
+          deck={metadata.deck || metadata.excerpt || ''}
+          excerpt={metadata.excerpt || metadata.deck || ''}
           contentHtml={contentHtml}
+          coverImageUrl={metadata.cover_image_url || metadata.coverUrl || ''}
+          coverCaption={metadata.imageCaption || metadata.credit_title || ''}
           publishedAt={activeEntry?.published_at || undefined}
+          issueNumber={metadata.issue_number ?? null}
+          suggestedNextIssueNumber={suggestedNextIssueNumber}
+          newsletterSentAt={metadata.newsletter_sent_at || null}
+          initialPersonalNote={metadata.newsletter_personal_note || ''}
+          onBroadcastComplete={({ issueNumber: sentNum, subject: sentSubject, personalNote: sentNote, sentAt }) => {
+            setMetadata((prev) => ({
+              ...prev,
+              ...(sentNum ? { issue_number: sentNum } : {}),
+              is_newsletter_issue: true,
+              newsletter_sent_at: sentAt,
+              newsletter_subject: sentSubject,
+              ...(sentNote ? { newsletter_personal_note: sentNote } : {}),
+            }));
+          }}
         />
       )}
 

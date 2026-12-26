@@ -74,8 +74,11 @@ export default function PromoteModal({
     (metadata.category as SubCategory) || 'Dan Reads the News'
   );
   const [kicker, setKicker] = useState(metadata.kicker || 'EDITORIAL DISPATCH');
+  const [issueNumberInput, setIssueNumberInput] = useState(
+    metadata.issue_number ? String(metadata.issue_number) : ''
+  );
   const [excerpt, setExcerpt] = useState(metadata.excerpt || metadata.deck || '');
-  const [broadcastToDispatch, setBroadcastToDispatch] = useState(false);
+  const [broadcastToDispatch, setBroadcastToDispatch] = useState(true);
   const [pingIndexNow, setPingIndexNow] = useState(true);
   const [isPublishing, setIsPublishing] = useState(false);
   const [publishSuccess, setPublishSuccess] = useState(false);
@@ -91,6 +94,10 @@ export default function PromoteModal({
 
     const cleanSlug = slug.trim() || (title.trim() ? generateSlug(title.trim()) : `entry-${Date.now().toString(36)}`);
     const nowIso = new Date().toISOString();
+    const parsedIssueNum =
+      issueNumberInput.trim() && /^\d+$/.test(issueNumberInput.trim())
+        ? Number.parseInt(issueNumberInput.trim(), 10)
+        : undefined;
 
     const fullMetadata: EntryMetadata = {
       ...metadata,
@@ -100,6 +107,9 @@ export default function PromoteModal({
       excerpt,
       deck: excerpt,
       isPrivate: false,
+      ...(parsedIssueNum
+        ? { issue_number: parsedIssueNum, is_newsletter_issue: true }
+        : {}),
     };
 
     try {
@@ -372,17 +382,32 @@ export default function PromoteModal({
               </div>
             </div>
 
-            <div>
-              <label className="block text-[10px] font-display font-bold uppercase tracking-widest text-[#66615C] mb-1">
-                SECTION KICKER
-              </label>
-              <input
-                type="text"
-                value={kicker}
-                onChange={(e) => setKicker(e.target.value)}
-                placeholder="e.g. CRITICAL INQUIRY, JURISPRUDENCE"
-                className="w-full text-xs bg-[#F3EFEA] border border-[#E5DFC5] rounded px-3 py-1.5 text-[#1C1917]"
-              />
+            <div className="grid grid-cols-3 gap-3">
+              <div className="col-span-2">
+                <label className="block text-[10px] font-display font-bold uppercase tracking-widest text-[#66615C] mb-1">
+                  SECTION KICKER
+                </label>
+                <input
+                  type="text"
+                  value={kicker}
+                  onChange={(e) => setKicker(e.target.value)}
+                  placeholder="e.g. FIELD NOTES, SECOND ACT, CRITIQUE"
+                  className="w-full text-xs bg-[#F3EFEA] border border-[#E5DFC5] rounded px-3 py-1.5 text-[#1C1917]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] font-display font-bold uppercase tracking-widest text-[#B45309] mb-1">
+                  ISSUE NO. (OPT.)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  value={issueNumberInput}
+                  onChange={(e) => setIssueNumberInput(e.target.value)}
+                  placeholder="e.g. 1"
+                  className="w-full text-xs font-mono bg-[#F3EFEA] border border-[#E5DFC5] rounded px-3 py-1.5 text-[#1C1917]"
+                />
+              </div>
             </div>
 
             <div>

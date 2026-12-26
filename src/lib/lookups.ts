@@ -377,8 +377,14 @@ export async function lookupPodcasts(query: string) {
 export async function subscribeUser(
   email: string,
   honeypot: string = '',
-  elapsedMs: number = 2000
-) {
+  elapsedMs: number = 2000,
+  source: string = 'broadsheet'
+): Promise<{
+  success: boolean;
+  alreadySubscribed?: boolean;
+  welcomeSent?: boolean;
+  message: string;
+}> {
   // 1. Silent rejection for automated bot submissions that fill the hidden honeypot
   if (honeypot && honeypot.trim().length > 0) {
     console.warn('Bot detected via honeypot field. Silently ignoring.');
@@ -397,19 +403,69 @@ export async function subscribeUser(
     throw new Error('Please provide a valid email address.');
   }
 
-  try {
-    const supabase = createClient();
-    await supabase.from('subscribers').upsert(
-      {
-        email: cleanEmail,
-        status: 'active',
-        created_at: new Date().toISOString(),
-      },
-      { onConflict: 'email' }
-    );
-  } catch (e) {
-    console.warn('Supabase subscription warning:', e);
+  // Primary path: newsletter-subscribe Edge Function (handles upsert, unsubscribe_token & welcome email)
+  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+
+  if (supabaseUrl && supabaseAnonKey) {
+    try {
+      const res = await fetch(
+        `${supabaseUrl.replace(/\/+$/, '')}/functions/v1/newsletter-subscribe`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: supabaseAnonKey,
+            Authorization: `Bearer ${supabaseAnonKey}`,
+          },
+          body: JSON.stringify({
+            email: cleanEmail,
+            honeypot,
+            elapsedMs,
+            source,
+          }),
+        }
+      );
+
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        return {
+          success: true,
+          alreadySubscribed: Boolean(data.alreadySubscribed),
+          welcomeSent: Boolean(data.welcomeSent),
+          message: data.alreadySubscribed
+            ? 'You are already subscribed to The Dispatch.'
+            : 'Welcome aboard — you are subscribed to The Dispatch.',
+        };
+      }
+      if (res.status === 400 && data?.error) {
+        throw new Error(String(data.error));
+      }
+    } catch (edgeErr: any) {
+      if (edgeErr?.message === 'Please provide a valid email address.') {
+        throw edgeErr;
+      }
+      console.warn('newsletter-subscribe Edge Function fallback triggered:', edgeErr);
+    }
   }
 
-  return { success: true, message: 'Subscribed to The Dispatch' };
+  // Fallback path: direct Supabase insert if Edge Function is not yet deployed
+  const supabase = createClient();
+  const { error } = await supabase.from('subscribers').insert({
+    email: cleanEmail,
+    status: 'active',
+  });
+
+  if (error && !error.message.toLowerCase().includes('duplicate')) {
+    throw new Error('Unable to save your subscription right now. Please try again.');
+  }
+
+  return {
+    success: true,
+    alreadySubscribed: Boolean(error),
+    welcomeSent: false,
+    message: error
+      ? 'You are already subscribed to The Dispatch.'
+      : 'Welcome aboard — you are subscribed to The Dispatch.',
+  };
 }

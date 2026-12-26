@@ -19,3 +19,17 @@ verify_jwt = false
 
 [functions.dispatch-semantic]
 verify_jwt = false
+
+# Public Newsletter Engine ("The Dispatch" Outbound Broadcasts)
+# - newsletter-subscribe: public honeypot/timing-checked signup + welcome email
+# - newsletter-unsubscribe: public token-based one-click unsubscribe (GET + RFC 8058 POST)
+# - newsletter-broadcast: authenticated Studio user JWT or CRON_SECRET only
+
+[functions.newsletter-subscribe]
+verify_jwt = false
+
+[functions.newsletter-unsubscribe]
+verify_jwt = false
+
+[functions.newsletter-broadcast]
+verify_jwt = false

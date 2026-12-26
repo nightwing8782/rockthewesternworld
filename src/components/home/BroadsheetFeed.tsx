@@ -190,6 +190,11 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
       )
   );
 
+  const educationEntries = entries.filter(
+    (e) =>
+      (e.metadata?.category || '').toLowerCase().trim() === 'field notes in education'
+  );
+
   const logbookEntries = entries.filter(
     (e) =>
       e.metadata?.desk === 'logbook' ||
@@ -197,6 +202,7 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
       e.entry_type === 'music_review' ||
       e.entry_type === 'podcast_review' ||
       [
+        'Field Notes in Education',
         'A Literal Corner',
         'A Foray into Fiction',
         'Listen, My Friends',
@@ -317,14 +323,22 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
       ) : (
         /* STANDARD UNFILTERED FULL BROADSHEET VIEW */
         <>
-          {/* TOP SECTION: ASYMMETRIC 2/3 LEAD ESSAY + 1/3 DISPATCH SIGNUP */}
+          {/* NEWSLETTER HERO BANNER */}
+          <DispatchSignup variant="hero" source="hero" />
+
+          {/* TOP SECTION: ASYMMETRIC 2/3 LEAD ISSUE + 1/3 EDUCATION SPOTLIGHT & RECENT ISSUES */}
           {leadFeature ? (
             <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 pb-10 border-b border-[#DDD5C7]">
               {/* Lead 2/3 Column */}
               <article className="lg:col-span-8 flex flex-col justify-start pr-0 lg:pr-6 lg:border-r border-[#DDD5C7]">
                 <div>
-                  {/* Section Kicker */}
-                  <div className="flex items-center gap-2 mb-3">
+                  {/* Section Kicker & Issue Badge */}
+                  <div className="flex flex-wrap items-center gap-2 mb-3">
+                    {leadFeature.metadata?.issue_number && (
+                      <span className="px-2 py-0.5 bg-[#1C1917] text-[#D4AF37] text-[10px] font-display font-bold uppercase tracking-[0.2em]">
+                        ISSUE NO. {leadFeature.metadata.issue_number}
+                      </span>
+                    )}
                     <span className="text-xs font-display font-bold uppercase tracking-[0.2em] text-[#1E40AF]">
                       {leadFeature.metadata?.kicker || 'LATEST DISPATCH'}
                     </span>
@@ -400,45 +414,124 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                           year: 'numeric',
                         })
                       : 'Recent Entry'}
+                    {leadFeature.metadata?.readingTime ? ` · ${leadFeature.metadata.readingTime}` : ''}
                   </span>
 
                   <Link
                     href={`/${leadFeature.slug}`}
                     className="font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:text-[#1C1917] transition-colors flex items-center gap-1 group"
                   >
-                    <span>Read Entry</span>
+                    <span>Read Full Issue</span>
                     <span className="group-hover:translate-x-0.5 transition-transform">→</span>
                   </Link>
                 </div>
               </article>
 
-              {/* Right 1/3 Column: Dispatch Form & In This Edition */}
-              <aside className="lg:col-span-4 flex flex-col justify-between gap-6">
-                <DispatchSignup />
+              {/* Right 1/3 Column: Field Notes in Education Spotlight & Recent Issues */}
+              <aside className="lg:col-span-4 flex flex-col justify-start gap-6">
+                {/* Education & Career Change Spotlight */}
+                <div className="bg-[#F2ECE1] p-4 sm:p-5 border border-[#DDD5C7]">
+                  <div className="flex items-center justify-between text-[11px] font-display font-bold uppercase tracking-[0.2em] text-[#B45309] border-b border-[#DDD5C7] pb-2 mb-3">
+                    <span>FIELD NOTES IN EDUCATION</span>
+                    <span>◆</span>
+                  </div>
 
-                {/* In This Edition List */}
-                {entries.length > 1 && (
-                  <div className="bg-[#FAF8F5] p-4 sm:p-5 border border-[#DDD5C7]">
-                    <div className="flex items-center justify-between text-xs font-display font-bold uppercase tracking-[0.2em] text-[#1C1917] border-b border-[#DDD5C7] pb-2 mb-3">
-                      <span>IN THIS EDITION</span>
-                      <span className="text-[#B45309]">◆</span>
-                    </div>
-
-                    <div className="space-y-3.5 font-serif">
-                      {entries.slice(1, 5).map((item, idx) => (
+                  {educationEntries.length > 0 ? (
+                    <div className="space-y-3 font-serif">
+                      {educationEntries.slice(0, 3).map((item, idx) => (
                         <Link
-                          key={item.id || item.slug || `item-${idx}`}
+                          key={item.id || item.slug || `edu-${idx}`}
                           href={`/${item.slug}`}
-                          className="block group border-b border-[#DDD5C7]/70 pb-3 last:border-0"
+                          className="block group border-b border-[#DDD5C7]/70 pb-2.5 last:border-0 last:pb-0"
                         >
-                          <div className="text-xs font-display font-bold uppercase tracking-wider text-[#1E40AF] mb-0.5">
-                            {item.metadata?.category || item.entry_type.replace('_', ' ')}
+                          <div className="flex items-center justify-between text-[10px] font-display font-bold uppercase tracking-wider text-[#1E40AF] mb-0.5">
+                            <span>
+                              {item.metadata?.issue_number ? `ISSUE #${item.metadata.issue_number}` : 'SECOND ACT'}
+                            </span>
+                            <span className="font-serif font-normal text-[#78716C] normal-case">
+                              {item.published_at
+                                ? new Date(item.published_at).toLocaleDateString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                  })
+                                : ''}
+                            </span>
                           </div>
                           <h4 className="font-display font-bold text-sm text-[#1C1917] group-hover:text-[#1E40AF] transition-colors leading-snug">
                             {item.title}
                           </h4>
                         </Link>
                       ))}
+                      <Link
+                        href="/?category=Field%20Notes%20in%20Education"
+                        className="inline-block pt-1 text-[11px] font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:text-[#1C1917]"
+                      >
+                        All Education Dispatches →
+                      </Link>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5 font-serif">
+                      <h4 className="font-display font-bold text-base text-[#1C1917] leading-snug">
+                        From Corporate Life to the Classroom
+                      </h4>
+                      <p className="text-[13px] leading-relaxed text-[#44403C]">
+                        Follow the transition in real time — honest notes on leaving corporate work, preparing to teach, and learning how schools actually work.
+                      </p>
+                      <Link
+                        href="/about"
+                        className="inline-block text-xs font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:text-[#1C1917]"
+                      >
+                        Read About the Pivot →
+                      </Link>
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Issues / In This Edition List */}
+                {entries.length > 1 && (
+                  <div className="bg-[#FAF8F5] p-4 sm:p-5 border border-[#DDD5C7]">
+                    <div className="flex items-center justify-between text-xs font-display font-bold uppercase tracking-[0.2em] text-[#1C1917] border-b border-[#DDD5C7] pb-2 mb-3">
+                      <span>RECENT ISSUES</span>
+                      <span className="text-[#B45309]">◆</span>
+                    </div>
+
+                    <div className="space-y-3.5 font-serif">
+                      {entries.slice(1, 6).map((item, idx) => (
+                        <Link
+                          key={item.id || item.slug || `item-${idx}`}
+                          href={`/${item.slug}`}
+                          className="block group border-b border-[#DDD5C7]/70 pb-3 last:border-0 last:pb-0"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-0.5">
+                            <span className="text-[11px] font-display font-bold uppercase tracking-wider text-[#1E40AF]">
+                              {item.metadata?.issue_number
+                                ? `ISSUE #${item.metadata.issue_number} · `
+                                : ''}
+                              {item.metadata?.category || item.entry_type.replace('_', ' ')}
+                            </span>
+                            {item.published_at && (
+                              <span className="text-[11px] text-[#78716C] shrink-0">
+                                {new Date(item.published_at).toLocaleDateString('en-US', {
+                                  month: 'short',
+                                  day: 'numeric',
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="font-display font-bold text-sm text-[#1C1917] group-hover:text-[#1E40AF] transition-colors leading-snug">
+                            {item.title}
+                          </h4>
+                        </Link>
+                      ))}
+                    </div>
+
+                    <div className="mt-4 pt-3 border-t border-[#DDD5C7]">
+                      <Link
+                        href="/archive"
+                        className="text-xs font-display font-bold uppercase tracking-wider text-[#1E40AF] hover:text-[#1C1917] transition-colors"
+                      >
+                        Browse Complete Archive ({entries.length}) →
+                      </Link>
                     </div>
                   </div>
                 )}
@@ -602,7 +695,7 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                     The Logbook
                   </h3>
                   <p className="text-xs italic text-[#44403C] mt-0.5 font-serif font-medium">
-                    Literal Corner • Fiction • Music • Euphoria
+                    Education • Literal Corner • Fiction • Music
                   </p>
                 </div>
 

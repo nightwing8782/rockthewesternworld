@@ -10,6 +10,7 @@ export type SubCategory =
   | 'The Multiplex'
   | 'The Happy Medium'
   // The Logbook
+  | 'Field Notes in Education'
   | 'A Literal Corner'
   | 'A Foray into Fiction'
   | 'Listen, My Friends'
@@ -43,8 +44,9 @@ export const EDITORIAL_DESKS: DeskDefinition[] = [
   {
     id: 'logbook',
     title: 'THE LOGBOOK',
-    tagline: 'Literature, recorded music, and personal dispatches',
+    tagline: 'Education & career change, literature, music, and personal dispatches',
     categories: [
+      'Field Notes in Education',
       'A Literal Corner',
       'A Foray into Fiction',
       'Listen, My Friends',
@@ -244,6 +246,11 @@ export interface EntryMetadata extends BookMetadata, ComicMetadata, MusicMetadat
   categories?: string[];
   isPrivate?: boolean;
   reflectionPrompt?: string;
+  issue_number?: number;
+  is_newsletter_issue?: boolean;
+  newsletter_sent_at?: string;
+  newsletter_subject?: string;
+  newsletter_personal_note?: string;
   [key: string]: any;
 }
 
