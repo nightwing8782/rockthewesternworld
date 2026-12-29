@@ -273,11 +273,16 @@ export function getWeekLabel(yearOrWeekKey: number | string, maybeWeekNumber?: n
   if (days.length === 0) return `Week ${weekNumber} (${year})`;
   const start = days[0];
   const end = days[6];
-  return `Week ${weekNumber} · ${start.monthName} ${start.dayNum} – ${end.monthName} ${end.dayNum}, ${year}`;
+  const startYear = start.date.getUTCFullYear();
+  const endYear = end.date.getUTCFullYear();
+  if (startYear !== endYear) {
+    return `Week ${weekNumber} · ${start.monthName} ${start.dayNum}, ${startYear} – ${end.monthName} ${end.dayNum}, ${endYear}`;
+  }
+  return `Week ${weekNumber} · ${start.monthName} ${start.dayNum} – ${end.monthName} ${end.dayNum}, ${endYear}`;
 }
 
 /**
- * Navigate to adjacent week
+ * Navigate to adjacent week (handles 52-week and 53-week ISO years accurately)
  */
 export function getAdjacentWeek(
   yearOrWeekKey: number | string,
@@ -305,17 +310,19 @@ export function getAdjacentWeek(
     }
   }
 
-  let newYear = year;
-  let newWeek = weekNumber + dirOffset;
-  if (newWeek > 52) {
-    newWeek = 1;
-    newYear += 1;
-  } else if (newWeek < 1) {
-    newWeek = 52;
-    newYear -= 1;
+  const days = getWeekDates(year, weekNumber);
+  if (days.length > 0) {
+    const shiftedMonday = new Date(days[0].date);
+    shiftedMonday.setUTCDate(shiftedMonday.getUTCDate() + dirOffset * 7);
+    const localDate = new Date(
+      shiftedMonday.getUTCFullYear(),
+      shiftedMonday.getUTCMonth(),
+      shiftedMonday.getUTCDate()
+    );
+    return formatWeekKey(localDate);
   }
 
-  return `${newYear}-W${pad2(newWeek)}`;
+  return `${year}-W${pad2(Math.max(1, weekNumber))}`;
 }
 
 // ==========================================

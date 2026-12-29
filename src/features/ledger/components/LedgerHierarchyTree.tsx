@@ -7,6 +7,7 @@ import {
   Calendar,
   Sun,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   Trash2,
   Sparkles,
@@ -175,6 +176,17 @@ export default function LedgerHierarchyTree({
     getOrCreateMonth(currentMonthKey);
     getOrCreateWeek(currentWeekKey);
 
+    // Ensure currently selected month/week appear in the tree
+    if (selectedMonthKey) getOrCreateMonth(selectedMonthKey);
+    if (selectedWeekKey) getOrCreateWeek(selectedWeekKey);
+
+    // During late December (Dec 20–31), pre-seed upcoming January & Week 1 so next year is ready to plan
+    if (now.getMonth() === 11 && now.getDate() >= 20) {
+      const nextYear = now.getFullYear() + 1;
+      getOrCreateMonth(`${nextYear}-01`);
+      getOrCreateWeek(`${nextYear}-W01`);
+    }
+
     // 1. Scan private entries and group deterministically
     entries.forEach((entry) => {
       const isDaily =
@@ -270,7 +282,7 @@ export default function LedgerHierarchyTree({
     });
 
     return sortedMonths;
-  }, [entries]);
+  }, [entries, selectedMonthKey, selectedWeekKey]);
 
   // Search Filter Filtered Tree
   const filteredTree = useMemo(() => {
@@ -365,19 +377,51 @@ export default function LedgerHierarchyTree({
           </div>
         </div>
 
-        <span
-          className={`text-[9px] font-display uppercase tracking-wider font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-            activeHorizon === 'compass'
-              ? isCompassLocked
-                ? 'bg-red-500/20 text-red-200 border-red-400/40'
-                : 'bg-white/10 text-white border-white/20'
-              : isCompassLocked
-              ? 'bg-red-50 text-[#991B1B] border-red-200'
-              : 'bg-amber-50 text-[#B45309] border-amber-200'
-          }`}
-        >
-          {isCompassLocked ? '🔒 Sealed' : 'Annual'}
-        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCompass(selectedYear - 1);
+            }}
+            className={`p-0.5 rounded transition-colors cursor-pointer ${
+              activeHorizon === 'compass'
+                ? 'hover:bg-white/15 text-stone-300 hover:text-white'
+                : 'hover:bg-stone-200/80 text-stone-500 hover:text-[#1C1917]'
+            }`}
+            title={`Open ${selectedYear - 1} Compass`}
+          >
+            <ChevronLeft className="w-3.5 h-3.5" />
+          </button>
+          <span
+            className={`text-[9px] font-display uppercase tracking-wider font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+              activeHorizon === 'compass'
+                ? isCompassLocked
+                  ? 'bg-red-500/20 text-red-200 border-red-400/40'
+                  : 'bg-white/10 text-white border-white/20'
+                : isCompassLocked
+                ? 'bg-red-50 text-[#991B1B] border-red-200'
+                : 'bg-amber-50 text-[#B45309] border-amber-200'
+            }`}
+          >
+            {isCompassLocked ? '🔒 Sealed' : selectedYear}
+          </span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectCompass(selectedYear + 1);
+            }}
+            className={`p-0.5 rounded transition-colors cursor-pointer ${
+              activeHorizon === 'compass'
+                ? 'hover:bg-white/15 text-stone-300 hover:text-white'
+                : 'hover:bg-stone-200/80 text-stone-500 hover:text-[#1C1917]'
+            }`}
+            title={`Open ${selectedYear + 1} Compass`}
+          >
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* 2. NESTED TREE: MONTHS -> WEEKS -> DAYS */}

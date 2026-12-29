@@ -18,6 +18,7 @@ import {
   getAdjacentWeek,
   getDaysInMonth,
   getWeekDates,
+  getPrimaryMonthForWeek,
   getMonthLabel,
   getWeekLabel,
   aggregateMonthlyHabitHeatmap,
@@ -534,8 +535,12 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
       loadHorizonDocument('monthly', selectedDateKey, selectedWeekKey, nextM, y);
     } else if (ledgerHorizon === 'weekly') {
       const nextW = getAdjacentWeek(selectedWeekKey, -1);
+      const nextM = getPrimaryMonthForWeek(nextW);
+      const [nextY] = nextM.split('-').map(Number);
       setSelectedWeekKey(nextW);
-      loadHorizonDocument('weekly', selectedDateKey, nextW, selectedMonthKey, selectedYear);
+      setSelectedMonthKey(nextM);
+      setSelectedYear(nextY);
+      loadHorizonDocument('weekly', selectedDateKey, nextW, nextM, nextY);
     } else {
       const cur = new Date(selectedDateKey + 'T12:00:00');
       cur.setDate(cur.getDate() - 1);
@@ -564,8 +569,12 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
       loadHorizonDocument('monthly', selectedDateKey, selectedWeekKey, nextM, y);
     } else if (ledgerHorizon === 'weekly') {
       const nextW = getAdjacentWeek(selectedWeekKey, 1);
+      const nextM = getPrimaryMonthForWeek(nextW);
+      const [nextY] = nextM.split('-').map(Number);
       setSelectedWeekKey(nextW);
-      loadHorizonDocument('weekly', selectedDateKey, nextW, selectedMonthKey, selectedYear);
+      setSelectedMonthKey(nextM);
+      setSelectedYear(nextY);
+      loadHorizonDocument('weekly', selectedDateKey, nextW, nextM, nextY);
     } else {
       const cur = new Date(selectedDateKey + 'T12:00:00');
       cur.setDate(cur.getDate() + 1);

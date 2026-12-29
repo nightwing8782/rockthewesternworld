@@ -294,7 +294,7 @@ export default function MonthlyHorizonView({
                     gamechanger: { ...gamechanger, targetDate: e.target.value },
                   })
                 }
-                placeholder="e.g. Oct 28, 2026"
+                placeholder={`e.g. ${monthLabel.split(' ')[0]?.slice(0, 3) || 'Jan'} 28, ${year}`}
                 className="w-full text-xs font-serif bg-[#F2ECE1] border border-[#DDD5C7] rounded-xl px-3 py-2 text-[#1C1917] outline-none focus:border-[#1E40AF]"
               />
             </div>

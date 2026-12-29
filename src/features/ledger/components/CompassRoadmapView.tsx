@@ -1,12 +1,13 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Compass, Sparkles, Target, Star, Plus, Trash2, Shield, Heart, Lock, Unlock, CheckCircle2 } from 'lucide-react';
+import { Compass, Sparkles, Target, Star, Plus, Trash2, Shield, Heart, Lock, Unlock, CheckCircle2, Copy } from 'lucide-react';
 import { CompassMetadata, CoreValueEntry } from '@/types/journal';
 
 interface CompassRoadmapViewProps {
   metadata: CompassMetadata;
   year: number;
+  previousCompass?: CompassMetadata | null;
   onUpdateMetadata: (updated: CompassMetadata) => void;
 }
 
@@ -188,6 +189,7 @@ function WaxSealEmblem({ year, sealedAt }: { year: number; sealedAt?: string }) 
 export default function CompassRoadmapView({
   metadata,
   year,
+  previousCompass,
   onUpdateMetadata,
 }: CompassRoadmapViewProps) {
   const isLocked = !!metadata.isLocked;
@@ -210,6 +212,39 @@ export default function CompassRoadmapView({
     goal: '',
     vision: '',
     whyMatters: '',
+  };
+
+  const hasCurrentCoreValues = coreValues.some((v) => v.value?.trim());
+  const hasPrevData = Boolean(
+    previousCompass &&
+      ((previousCompass.coreValues || []).some((v) => v.value?.trim()) ||
+        (previousCompass.roadmap?.threeYears || []).some((s) => s.trim()) ||
+        (previousCompass.roadmap?.lifetime || []).some((s) => s.trim()))
+  );
+  const canCarryForward = !isLocked && hasPrevData && !hasCurrentCoreValues;
+
+  const handleCarryForward = () => {
+    if (!previousCompass || isLocked) return;
+    const prevValues = previousCompass.coreValues?.length
+      ? previousCompass.coreValues.map((v) => ({ ...v }))
+      : coreValues;
+    onUpdateMetadata({
+      ...metadata,
+      horizon: 'compass',
+      year,
+      coreValues: prevValues,
+      roadmap: {
+        ...roadmap,
+        threeYears:
+          roadmap.threeYears?.length
+            ? roadmap.threeYears
+            : [...(previousCompass.roadmap?.threeYears || [])],
+        lifetime:
+          roadmap.lifetime?.length
+            ? roadmap.lifetime
+            : [...(previousCompass.roadmap?.lifetime || [])],
+      },
+    });
   };
 
   const handleToggleLock = () => {
@@ -333,10 +368,22 @@ export default function CompassRoadmapView({
               ) : (
                 <>
                   <Lock className="w-3.5 h-3.5 text-amber-300" />
-                  <span>Seal &amp; Lock 2026 Compass</span>
+                  <span>Seal &amp; Lock {year} Compass</span>
                 </>
               )}
             </button>
+
+            {canCarryForward && (
+              <button
+                type="button"
+                onClick={handleCarryForward}
+                className="px-3.5 py-2 rounded-xl text-xs font-display uppercase tracking-wider font-bold inline-flex items-center gap-2 bg-amber-50 hover:bg-amber-100 text-[#92400E] border border-amber-300 transition-colors cursor-pointer shadow-2xs"
+                title={`Copy Core Values and 3-Year / Lifetime horizons from ${year - 1}`}
+              >
+                <Copy className="w-3.5 h-3.5 text-[#B45309]" />
+                <span>Carry Forward {year - 1} Values &amp; Vision</span>
+              </button>
+            )}
 
             <div className="flex items-center gap-1.5 px-3 py-1.5 bg-[#F2ECE1] border border-[#DDD5C7] rounded-xl text-xs font-mono text-[#1C1917]">
               <Shield className="w-3.5 h-3.5 text-[#1E40AF]" />

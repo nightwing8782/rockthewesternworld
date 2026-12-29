@@ -9,7 +9,14 @@ import {
   WeeklyMetadata,
   DailyLedgerMetadata,
 } from '@/types/journal';
-import { getMonthLabel, getWeekLabel } from '@/lib/journal/dateMath';
+import {
+  getMonthLabel,
+  getWeekLabel,
+  getPrimaryMonthForWeek,
+  getCompassSlug,
+  formatWeekKey,
+  formatMonthKey,
+} from '@/lib/journal/dateMath';
 import { useLedgerState } from './hooks/useLedgerState';
 import LedgerHierarchyTree from './components/LedgerHierarchyTree';
 import LedgerHorizonNav from './components/LedgerHorizonNav';
@@ -183,15 +190,26 @@ export function LedgerWorkspace({
                 loadHorizonDocument('monthly', selectedDateKey, selectedWeekKey, mKey, y);
               }}
               onSelectWeek={(wKey) => {
+                const primaryM = getPrimaryMonthForWeek(wKey);
+                const [y] = primaryM.split('-').map(Number);
                 setSelectedWeekKey(wKey);
+                setSelectedMonthKey(primaryM);
+                setSelectedYear(y);
                 setLedgerHorizon('weekly');
-                loadHorizonDocument('weekly', selectedDateKey, wKey, selectedMonthKey, selectedYear);
+                loadHorizonDocument('weekly', selectedDateKey, wKey, primaryM, y);
               }}
               onSelectDay={(dKey, entry) => {
+                const dObj = new Date(dKey + 'T12:00:00');
+                const wKey = !isNaN(dObj.getTime()) ? formatWeekKey(dObj) : selectedWeekKey;
+                const mKey = !isNaN(dObj.getTime()) ? formatMonthKey(dObj) : selectedMonthKey;
+                const y = !isNaN(dObj.getTime()) ? dObj.getFullYear() : selectedYear;
                 setSelectedDateKey(dKey);
+                setSelectedWeekKey(wKey);
+                setSelectedMonthKey(mKey);
+                setSelectedYear(y);
                 setLedgerHorizon('daily');
                 if (entry) selectEntry(entry);
-                else loadHorizonDocument('daily', dKey, selectedWeekKey, selectedMonthKey, selectedYear);
+                else loadHorizonDocument('daily', dKey, wKey, mKey, y);
               }}
               onDeleteEntry={handleDeleteEntry}
             />
@@ -226,6 +244,13 @@ export function LedgerWorkspace({
             <CompassRoadmapView
               metadata={(metadata as unknown) as CompassMetadata}
               year={selectedYear}
+              previousCompass={
+                (privateEntries.find(
+                  (e) =>
+                    e.slug === getCompassSlug(selectedYear - 1) ||
+                    (e.metadata?.horizon === 'compass' && e.metadata?.year === selectedYear - 1)
+                )?.metadata as unknown as CompassMetadata | undefined) || null
+              }
               onUpdateMetadata={(newMeta) => {
                 setMetadata((prev) => ({ ...prev, ...newMeta }));
                 saveCurrentLedger(newMeta);
