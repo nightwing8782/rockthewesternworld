@@ -1,78 +1,74 @@
-import { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand, ListObjectsV2Command } from '@aws-sdk/client-s3';
-import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { createClient } from '@/lib/supabase/client';
 
-const R2_ACCOUNT_ID =
-  process.env.NEXT_PUBLIC_R2_ACCOUNT_ID || process.env.R2_ACCOUNT_ID || '91032568cebd0606c152575020c2a010';
-const R2_ACCESS_KEY_ID =
-  process.env.NEXT_PUBLIC_R2_ACCESS_KEY_ID || process.env.R2_ACCESS_KEY_ID || '43ba5ffa4a0784c4dc6547de167dc4b7';
-const R2_SECRET_ACCESS_KEY =
-  process.env.NEXT_PUBLIC_R2_SECRET_ACCESS_KEY || process.env.R2_SECRET_ACCESS_KEY || '02c60e117f7aaf7cbf5e7419238fcb19890442f63cdc78c6fd7e6fd0eceb34f5';
-const R2_BUCKET_NAME =
-  process.env.NEXT_PUBLIC_R2_BUCKET_NAME || process.env.R2_BUCKET_NAME || 'trophy-room';
-const R2_ENDPOINT =
-  process.env.NEXT_PUBLIC_R2_ENDPOINT ||
-  process.env.R2_ENDPOINT ||
-  `https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com`;
+async function invokeR2Signer(body: Record<string, unknown>): Promise<{
+  ok: boolean;
+  url?: string;
+  deleted?: boolean;
+  error?: string;
+}> {
+  const supabase = createClient();
+  const { data, error } = await supabase.functions.invoke('trophy-r2-sign', {
+    body,
+  });
 
-export function getR2Client(): S3Client {
-  if (!R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_ENDPOINT) {
-    throw new Error('Cloudflare R2 credentials are not configured in environment variables.');
+  if (error) {
+    throw new Error(
+      error.message || 'Could not reach the trophy-r2-sign Supabase Edge Function.'
+    );
   }
 
-  return new S3Client({
-    region: 'auto',
-    endpoint: R2_ENDPOINT,
-    credentials: {
-      accessKeyId: R2_ACCESS_KEY_ID,
-      secretAccessKey: R2_SECRET_ACCESS_KEY,
-    },
-    forcePathStyle: true,
-  });
+  if (!data || data.ok === false) {
+    throw new Error(data?.error || 'Cloudflare R2 signing request failed.');
+  }
+
+  return data;
 }
 
 /**
- * Generate a presigned PUT URL for direct client-to-R2 upload
+ * Generate a presigned PUT URL for direct client-to-R2 upload via server-side Edge Function.
+ * R2 credentials live strictly in Supabase Edge Function Secrets (never in browser code).
  */
 export async function getPresignedUploadUrl(
   fileKey: string,
   contentType: string,
   expiresInSeconds = 3600
 ): Promise<string> {
-  const s3 = getR2Client();
-  const command = new PutObjectCommand({
-    Bucket: R2_BUCKET_NAME,
-    Key: fileKey,
-    ContentType: contentType,
+  const res = await invokeR2Signer({
+    action: 'upload',
+    fileKey,
+    contentType,
+    expiresInSeconds,
   });
-
-  return getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
+  if (!res.url) {
+    throw new Error('R2 signer did not return an upload URL.');
+  }
+  return res.url;
 }
 
 /**
- * Generate a presigned GET URL for streaming/reading a book from R2
+ * Generate a presigned GET URL for streaming/reading a book from R2 via server-side Edge Function.
  */
 export async function getPresignedDownloadUrl(
   fileKey: string,
   expiresInSeconds = 86400 // 24 hours
 ): Promise<string> {
-  const s3 = getR2Client();
-  const command = new GetObjectCommand({
-    Bucket: R2_BUCKET_NAME,
-    Key: fileKey,
+  const res = await invokeR2Signer({
+    action: 'download',
+    fileKey,
+    expiresInSeconds,
   });
-
-  return getSignedUrl(s3, command, { expiresIn: expiresInSeconds });
+  if (!res.url) {
+    throw new Error('R2 signer did not return a download URL.');
+  }
+  return res.url;
 }
 
 /**
- * Delete a file from Cloudflare R2
+ * Delete a file from Cloudflare R2 via server-side Edge Function.
  */
 export async function deleteR2Object(fileKey: string): Promise<void> {
-  const s3 = getR2Client();
-  await s3.send(
-    new DeleteObjectCommand({
-      Bucket: R2_BUCKET_NAME,
-      Key: fileKey,
-    })
-  );
+  await invokeR2Signer({
+    action: 'delete',
+    fileKey,
+  });
 }

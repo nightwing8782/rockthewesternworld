@@ -33,3 +33,7 @@ verify_jwt = false
 
 [functions.newsletter-broadcast]
 verify_jwt = false
+
+# Trophy Room R2 Presigned URL Signer (authenticated Studio user JWT only)
+[functions.trophy-r2-sign]
+verify_jwt = false
