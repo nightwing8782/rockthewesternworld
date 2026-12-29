@@ -7,14 +7,28 @@ async function invokeR2Signer(body: Record<string, unknown>): Promise<{
   error?: string;
 }> {
   const supabase = createClient();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const accessToken = sessionData?.session?.access_token;
+
   const { data, error } = await supabase.functions.invoke('trophy-r2-sign', {
     body,
+    ...(accessToken
+      ? { headers: { Authorization: `Bearer ${accessToken}` } }
+      : {}),
   });
 
   if (error) {
-    throw new Error(
-      error.message || 'Could not reach the trophy-r2-sign Supabase Edge Function.'
-    );
+    let detail = error.message || 'Could not reach the trophy-r2-sign Supabase Edge Function.';
+    try {
+      const ctx = (error as { context?: { json?: () => Promise<{ error?: string }> } }).context;
+      if (ctx && typeof ctx.json === 'function') {
+        const errBody = await ctx.json();
+        if (errBody?.error) detail = String(errBody.error);
+      }
+    } catch {
+      // Ignore non-JSON error body
+    }
+    throw new Error(detail);
   }
 
   if (!data || data.ok === false) {

@@ -180,23 +180,9 @@ export default function ReaderContainer({
           await deleteBookFromOpfs(book.id).catch(() => {});
         }
 
-        // 2. Fetch presigned streaming URL (with API fallback)
-        let streamUrl: string | null = null;
-        try {
-          const { getPresignedDownloadUrl } = await import('@/lib/trophy/s3');
-          streamUrl = await getPresignedDownloadUrl(book.file_key, 86400);
-        } catch (s3Err) {
-          console.warn('[ReaderContainer] Client presigning fallback to API route:', s3Err);
-          const apiRes = await fetch('/api/trophy/stream-url', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ fileKey: book.file_key, expiresInSeconds: 86400 }),
-          });
-          if (apiRes.ok) {
-            const data = await apiRes.json();
-            streamUrl = data.streamUrl || null;
-          }
-        }
+        // 2. Fetch presigned streaming URL from authenticated trophy-r2-sign Edge Function
+        const { getPresignedDownloadUrl } = await import('@/lib/trophy/s3');
+        const streamUrl = await getPresignedDownloadUrl(book.file_key, 86400);
 
         if (!streamUrl) {
           throw new Error('Failed to generate streaming URL for this title.');
