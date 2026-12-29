@@ -60,9 +60,33 @@ export async function verifyDispatchAccess(
     return null;
   }
 
-  // Fallback: verify authenticated Studio user JWT
+  // Fallback: verify authenticated Studio owner JWT
   const { data, error } = await supabaseAdmin.auth.getUser(token);
   if (!error && data?.user) {
+    const allowedUserId = Deno.env.get('ADMIN_USER_ID')?.trim();
+    const allowedEmail = (
+      Deno.env.get('ADMIN_EMAIL')?.trim() ||
+      Deno.env.get('ALERT_RECIPIENT_EMAIL')?.trim() ||
+      ''
+    ).toLowerCase();
+
+    if (allowedUserId && data.user.id !== allowedUserId) {
+      return jsonResponse(
+        { ok: false, error: 'Forbidden: studio owner access required.' },
+        403
+      );
+    }
+
+    if (!allowedUserId && allowedEmail) {
+      const userEmail = (data.user.email || '').trim().toLowerCase();
+      if (userEmail !== allowedEmail) {
+        return jsonResponse(
+          { ok: false, error: 'Forbidden: studio owner access required.' },
+          403
+        );
+      }
+    }
+
     return null;
   }
 
