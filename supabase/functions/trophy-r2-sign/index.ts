@@ -71,7 +71,10 @@ function formatAmzDate(date: Date): { amzDate: string; dateStamp: string } {
 function getR2Config() {
   const accountId = Deno.env.get('R2_ACCOUNT_ID')?.trim() || '';
   const accessKeyId = Deno.env.get('R2_ACCESS_KEY_ID')?.trim() || '';
-  const secretAccessKey = Deno.env.get('R2_SECRET_ACCESS_KEY')?.trim() || '';
+  const secretAccessKey =
+    Deno.env.get('R2_SECRET_ACCESS_KEY')?.trim() ||
+    Deno.env.get('R2_SECRET_ACCESS')?.trim() ||
+    '';
   const bucketName = Deno.env.get('R2_BUCKET_NAME')?.trim() || 'trophy-room';
   const endpoint = (
     Deno.env.get('R2_ENDPOINT')?.trim() ||
