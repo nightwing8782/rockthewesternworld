@@ -36,18 +36,31 @@ export default function NotFoundPage() {
       return;
     }
 
+    const UUID_RE =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
     async function fetchArticle() {
       try {
         const supabase = createClient();
-        const { data, error } = await supabase
+        const { data: bySlug, error: slugErr } = await supabase
           .from('entries')
           .select('*')
           .eq('status', 'published')
-          .or(`slug.eq."${pathSlug}",id.eq."${pathSlug}"`)
+          .eq('slug', pathSlug)
           .maybeSingle();
 
-        if (!error && data) {
-          setPost(data as Entry);
+        if (!slugErr && bySlug) {
+          setPost(bySlug as Entry);
+        } else if (UUID_RE.test(pathSlug)) {
+          const { data: byId, error: idErr } = await supabase
+            .from('entries')
+            .select('*')
+            .eq('status', 'published')
+            .eq('id', pathSlug)
+            .maybeSingle();
+          if (!idErr && byId) {
+            setPost(byId as Entry);
+          }
         }
       } catch (e) {
         console.warn('Error fetching dynamic article in not-found:', e);
