@@ -29,6 +29,7 @@ import {
   getMonthSlug,
   getCompassSlug,
 } from '@/lib/journal/dateMath';
+import { isLedgerEntryEmpty } from '../utils/entryPruner';
 
 function isValidUUID(str?: string | null): boolean {
   if (!str) return false;
@@ -64,6 +65,7 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
   const [metadata, setMetadata] = useState<EntryMetadata>({});
   const [saveStatus, setSaveStatus] = useState<'saved' | 'saving' | 'unsaved'>('saved');
   const [ledgerFeedback, setLedgerFeedback] = useState<string | null>(null);
+  const [isPruningEmpty, setIsPruningEmpty] = useState(false);
 
   // Restore saved horizon preference
   useEffect(() => {
@@ -313,6 +315,11 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
   const selectEntry = useCallback(
     (entry: Entry) => {
       flushCurrentDraft();
+      if (autoSaveTimerRef.current) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      lastSavedSnapshotRef.current = '';
       setActiveEntry(entry);
       setTitle(entry.title || '');
       setContentHtml(entry.body_html || '');
@@ -823,6 +830,91 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
     [activeEntry?.id, activeEntry?.slug, ledgerHorizon, loadHorizonDocument, selectedDateKey, selectedMonthKey, selectedWeekKey, selectedYear]
   );
 
+  const emptyEntryCount = useMemo(() => {
+    return privateEntries.filter((entry) => isLedgerEntryEmpty(entry)).length;
+  }, [privateEntries]);
+
+  const handlePruneEmptyEntries = useCallback(async () => {
+    const emptyEntries = privateEntries.filter((entry) => isLedgerEntryEmpty(entry));
+    if (emptyEntries.length === 0) return;
+
+    const confirmed = window.confirm(
+      `Erase ${emptyEntries.length} empty ledger ${
+        emptyEntries.length === 1 ? 'entry' : 'entries'
+      } (blank days, weeks, and months with no notes, habits, tasks, or goals)?\n\nAny entry with written notes, checked habits, bright spots, or goals will be kept.`
+    );
+    if (!confirmed) return;
+
+    setIsPruningEmpty(true);
+    try {
+      const idsToDelete = emptyEntries.map((e) => e.id).filter((id) => isValidUUID(id));
+      const slugsToDelete = emptyEntries.map((e) => e.slug).filter((s): s is string => Boolean(s));
+      const idSet = new Set(emptyEntries.map((e) => e.id));
+      const slugSet = new Set(slugsToDelete);
+
+      try {
+        const supabase = createClient();
+        if (idsToDelete.length > 0) {
+          await supabase.from('entries').delete().in('id', idsToDelete);
+        }
+        if (slugsToDelete.length > 0) {
+          await supabase.from('entries').delete().eq('status', 'private_log').in('slug', slugsToDelete);
+        }
+      } catch (err) {
+        console.error('Failed to prune empty entries in Supabase:', err);
+      }
+
+      try {
+        const savedLocal = localStorage.getItem('rww_local_entries');
+        if (savedLocal) {
+          const parsed: Entry[] = JSON.parse(savedLocal);
+          const filtered = parsed.filter((p) => !idSet.has(p.id) && (!p.slug || !slugSet.has(p.slug)));
+          localStorage.setItem('rww_local_entries', JSON.stringify(filtered));
+        }
+        emptyEntries.forEach((e) => {
+          try {
+            localStorage.removeItem(`rww_snapshot_${e.id}`);
+          } catch {}
+        });
+      } catch {}
+
+      const remaining = privateEntries.filter(
+        (p) => !idSet.has(p.id) && (!p.slug || !slugSet.has(p.slug))
+      );
+      setPrivateEntries(remaining);
+
+      if (
+        activeEntry &&
+        (idSet.has(activeEntry.id) || (activeEntry.slug && slugSet.has(activeEntry.slug)))
+      ) {
+        loadHorizonDocument(
+          ledgerHorizon,
+          selectedDateKey,
+          selectedWeekKey,
+          selectedMonthKey,
+          selectedYear,
+          remaining
+        );
+      }
+
+      setLedgerFeedback(
+        `Cleaned ${emptyEntries.length} empty ${emptyEntries.length === 1 ? 'entry' : 'entries'}`
+      );
+      setTimeout(() => setLedgerFeedback(null), 4000);
+    } finally {
+      setIsPruningEmpty(false);
+    }
+  }, [
+    activeEntry,
+    ledgerHorizon,
+    loadHorizonDocument,
+    privateEntries,
+    selectedDateKey,
+    selectedMonthKey,
+    selectedWeekKey,
+    selectedYear,
+  ]);
+
   // Aggregations
   const selectedMonthParsed = useMemo(() => {
     const [y, m] = selectedMonthKey.split('-').map(Number);
@@ -935,6 +1027,9 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
     handleInsertLedgerIntoBody,
     handleInsertPrompt,
     handleDeleteEntry,
+    emptyEntryCount,
+    isPruningEmpty,
+    handlePruneEmptyEntries,
     selectEntry,
     flushCurrentDraft,
     flushDraft: flushCurrentDraft,

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Sun, Compass, Search } from 'lucide-react';
+import { Sun, Compass, Search, Trash2 } from 'lucide-react';
 import { Entry } from '@/types/database';
 import {
   CompassMetadata,
@@ -100,6 +100,9 @@ export function LedgerWorkspace({
     handleInsertLedgerIntoBody,
     handleInsertPrompt,
     handleDeleteEntry,
+    emptyEntryCount,
+    isPruningEmpty,
+    handlePruneEmptyEntries,
     selectEntry,
     selectedMonthParsed,
     parentGamechangerTitle,
@@ -154,6 +157,23 @@ export function LedgerWorkspace({
               {privateEntries.length} {privateEntries.length === 1 ? 'entry' : 'entries'}
             </span>
           </div>
+
+          {emptyEntryCount > 0 && (
+            <button
+              type="button"
+              disabled={isPruningEmpty}
+              onClick={handlePruneEmptyEntries}
+              className="w-full py-1.5 px-2.5 bg-stone-100 hover:bg-rose-50 text-stone-700 hover:text-rose-800 border border-[#DDD5C7] hover:border-rose-200 rounded-lg text-[10px] font-display uppercase tracking-wider font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title="Erase blank entries that have no notes, habits, tasks, or goals"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>
+                {isPruningEmpty
+                  ? 'Cleaning empty entries...'
+                  : `Clean ${emptyEntryCount} Empty ${emptyEntryCount === 1 ? 'Entry' : 'Entries'}`}
+              </span>
+            </button>
+          )}
 
           {/* Search Box */}
           <div className="relative">
