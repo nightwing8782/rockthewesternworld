@@ -107,8 +107,10 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
         .then(({ data, error }) => {
           if (!error && data && data.length > 0) {
             const map = new Map<string, Entry>();
+            const seenIds = new Set<string>();
             data.forEach((item: any) => {
               const s = item.slug || item.id;
+              if (item.id) seenIds.add(item.id);
               if (s) {
                 let excerpt = item.metadata?.excerpt || item.metadata?.deck || '';
                 if (item.body_html) {
@@ -130,6 +132,7 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
             });
             initialEntries.forEach((item) => {
               const s = item.slug || item.id;
+              if (item.id && seenIds.has(item.id)) return;
               if (s && !map.has(s)) map.set(s, item);
             });
 
