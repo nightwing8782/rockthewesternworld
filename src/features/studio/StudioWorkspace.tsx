@@ -404,7 +404,7 @@ export function StudioWorkspace({
           entryType={entryType}
           metadata={{ ...metadata, desk: selectedDesk, category: selectedCategory }}
           activeEntry={activeEntry}
-          onPublished={(openDispatch) => {
+          onPublished={(openDispatch, published) => {
             setIsPromoteOpen(false);
             if (openDispatch) {
               setIsDispatchOpen(true);
@@ -414,13 +414,21 @@ export function StudioWorkspace({
               id: activeEntry?.id || (typeof crypto !== 'undefined' ? crypto.randomUUID() : `pub-${Date.now()}`),
               user_id: activeEntry?.user_id || (userId || ''),
               title: title.trim() || 'Untitled Entry',
-              slug: activeEntry?.slug || (title ? title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : `entry-${Date.now()}`),
+              slug:
+                published?.slug ||
+                activeEntry?.slug ||
+                (title ? title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)+/g, '') : `entry-${Date.now()}`),
               body_json: activeEntry?.body_json || null,
               body_html: contentHtml,
               entry_type: entryType,
               status: 'published',
-              metadata: { ...metadata, desk: selectedDesk, category: selectedCategory, isPrivate: false },
-              published_at: new Date().toISOString(),
+              metadata: published?.metadata || {
+                ...metadata,
+                desk: selectedDesk,
+                category: selectedCategory,
+                isPrivate: false,
+              },
+              published_at: published?.publishedAt || activeEntry?.published_at || new Date().toISOString(),
               created_at: activeEntry?.created_at || new Date().toISOString(),
               updated_at: new Date().toISOString(),
             };

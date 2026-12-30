@@ -18,6 +18,12 @@ import {
   BookOpen,
 } from 'lucide-react';
 
+export interface PublishedPayload {
+  slug: string;
+  metadata: EntryMetadata;
+  publishedAt: string;
+}
+
 interface PromoteModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -26,7 +32,7 @@ interface PromoteModalProps {
   entryType: EntryType;
   metadata: EntryMetadata;
   activeEntry: Entry | null;
-  onPublished: (openDispatch?: boolean) => void;
+  onPublished: (openDispatch?: boolean, published?: PublishedPayload) => void;
 }
 
 export default function PromoteModal({
@@ -85,6 +91,7 @@ export default function PromoteModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [publishedAtTimestamp, setPublishedAtTimestamp] = useState<string>('');
+  const [publishedPayload, setPublishedPayload] = useState<PublishedPayload | null>(null);
 
   if (!isOpen) return null;
 
@@ -92,8 +99,12 @@ export default function PromoteModal({
     setIsPublishing(true);
     setErrorMsg(null);
 
-    const cleanSlug = slug.trim() || (title.trim() ? generateSlug(title.trim()) : `entry-${Date.now().toString(36)}`);
+    const cleanSlug =
+      generateSlug(slug.trim()) ||
+      (title.trim() ? generateSlug(title.trim()) : `entry-${Date.now().toString(36)}`);
+    setSlug(cleanSlug);
     const nowIso = new Date().toISOString();
+    const effectivePublishedAt = activeEntry?.published_at || nowIso;
     const parsedIssueNum =
       issueNumberInput.trim() && /^\d+$/.test(issueNumberInput.trim())
         ? Number.parseInt(issueNumberInput.trim(), 10)
@@ -123,7 +134,7 @@ export default function PromoteModal({
         status: 'published',
         body_html: contentHtml,
         metadata: fullMetadata,
-        published_at: activeEntry?.published_at || nowIso,
+        published_at: effectivePublishedAt,
         updated_at: nowIso,
       };
 
@@ -161,7 +172,12 @@ export default function PromoteModal({
         }
       }
 
-      setPublishedAtTimestamp(activeEntry?.published_at || nowIso);
+      setPublishedAtTimestamp(effectivePublishedAt);
+      setPublishedPayload({
+        slug: cleanSlug,
+        metadata: fullMetadata,
+        publishedAt: effectivePublishedAt,
+      });
       setPublishSuccess(true);
     } catch (err: any) {
       setErrorMsg(err.message || 'Error promoting entry');
@@ -179,7 +195,7 @@ export default function PromoteModal({
   };
 
   const handleFinishCeremony = () => {
-    onPublished(broadcastToDispatch);
+    onPublished(broadcastToDispatch, publishedPayload || undefined);
   };
 
   return (

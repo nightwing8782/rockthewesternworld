@@ -664,9 +664,28 @@ export function useStudioState({ userId }: UseStudioStateProps) {
   const handlePublishComplete = useCallback((publishedItem: Entry) => {
     setActiveEntry(publishedItem);
     setEntryStatus('published');
-    setPublishedEntries((prev) => [publishedItem, ...prev.filter((p) => p.slug !== publishedItem.slug)]);
+    if (publishedItem.metadata) {
+      setMetadata(publishedItem.metadata);
+      if (publishedItem.metadata.desk) setSelectedDesk(publishedItem.metadata.desk);
+      if (publishedItem.metadata.category) setSelectedCategory(publishedItem.metadata.category as SubCategory);
+    }
+    setSaveStatus('saved');
+    setPublishedEntries((prev) => [
+      publishedItem,
+      ...prev.filter((p) => p.id !== publishedItem.id && p.slug !== publishedItem.slug),
+    ]);
     setDraftEntries((prev) => prev.filter((d) => d.id !== publishedItem.id));
     setEditorialTab('published');
+
+    try {
+      const savedLocal = localStorage.getItem('rww_local_entries');
+      let parsed: Entry[] = savedLocal ? JSON.parse(savedLocal) : [];
+      parsed = [
+        publishedItem,
+        ...parsed.filter((p) => p.id !== publishedItem.id && p.slug !== publishedItem.slug),
+      ];
+      localStorage.setItem('rww_local_entries', JSON.stringify(parsed));
+    } catch {}
   }, []);
 
   return {
