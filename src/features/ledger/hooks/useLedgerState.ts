@@ -921,6 +921,21 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
     return { year: y || new Date().getFullYear(), month: m || new Date().getMonth() + 1 };
   }, [selectedMonthKey]);
 
+  const activeCompassEntry = useMemo(() => {
+    return privateEntries.find(
+      (e) =>
+        e.slug === getCompassSlug(selectedYear) ||
+        (e.metadata?.horizon === 'compass' && e.metadata?.year === selectedYear)
+    );
+  }, [privateEntries, selectedYear]);
+
+  const parentAnnualGoal = activeCompassEntry?.metadata?.annualGamechanger?.goal || '';
+  const parentThreeMonthMilestones = useMemo(() => {
+    const raw = activeCompassEntry?.metadata?.roadmap?.threeMonths;
+    if (!Array.isArray(raw)) return [] as string[];
+    return raw.filter((item: unknown): item is string => typeof item === 'string' && item.trim().length > 0);
+  }, [activeCompassEntry]);
+
   const activeMonthlyEntry = useMemo(() => {
     return privateEntries.find(
       (e) =>
@@ -1034,6 +1049,9 @@ export function useLedgerState({ userId }: UseLedgerStateProps) {
     flushCurrentDraft,
     flushDraft: flushCurrentDraft,
     selectedMonthParsed,
+    activeCompassEntry,
+    parentAnnualGoal,
+    parentThreeMonthMilestones,
     activeMonthlyEntry,
     activeWeeklyEntry,
     parentGamechangerTitle,

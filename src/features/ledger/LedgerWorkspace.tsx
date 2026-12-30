@@ -20,6 +20,7 @@ import {
 import { useLedgerState } from './hooks/useLedgerState';
 import LedgerHierarchyTree from './components/LedgerHierarchyTree';
 import LedgerHorizonNav from './components/LedgerHorizonNav';
+import NorthStarBreadcrumb from './components/NorthStarBreadcrumb';
 import CompassRoadmapView from './components/CompassRoadmapView';
 import MonthlyHorizonView from './components/MonthlyHorizonView';
 import WeeklyRhythmView from './components/WeeklyRhythmView';
@@ -105,6 +106,8 @@ export function LedgerWorkspace({
     handlePruneEmptyEntries,
     selectEntry,
     selectedMonthParsed,
+    parentAnnualGoal,
+    parentThreeMonthMilestones,
     parentGamechangerTitle,
     parentGamechangerTarget,
     parentWeekFocus,
@@ -258,6 +261,51 @@ export function LedgerWorkspace({
             saveStatus={saveStatus}
             monthlyGoalProgress={monthlyGoalProgress}
           />
+
+          {/* North Star Cascade Breadcrumb (Monthly / Weekly / Daily) */}
+          {ledgerHorizon !== 'compass' && (
+            <NorthStarBreadcrumb
+              horizon={ledgerHorizon}
+              year={selectedYear}
+              monthShortName={
+                getMonthLabel(selectedMonthParsed.year, selectedMonthParsed.month).split(' ')[0] || 'Month'
+              }
+              annualGoal={parentAnnualGoal}
+              monthlyGoal={
+                ledgerHorizon === 'monthly'
+                  ? ((metadata as unknown) as MonthlyMetadata)?.gamechanger?.title ||
+                    ((metadata as unknown) as MonthlyMetadata)?.monthFocus ||
+                    parentGamechangerTitle
+                  : parentGamechangerTitle
+              }
+              weekFocus={parentWeekFocus}
+              threeMonthMilestones={parentThreeMonthMilestones}
+              onJumpToCompass={() => handleHorizonChange('compass')}
+              onJumpToMonthly={() => handleHorizonChange('monthly')}
+              onJumpToWeekly={() => handleHorizonChange('weekly')}
+              onSelectMilestone={
+                ledgerHorizon === 'monthly'
+                  ? (milestone) => {
+                      const currentMonthly = (metadata as unknown) as MonthlyMetadata;
+                      const updatedMeta: MonthlyMetadata = {
+                        ...currentMonthly,
+                        horizon: 'monthly',
+                        monthKey: selectedMonthKey,
+                        gamechanger: {
+                          title: milestone,
+                          targetDate: currentMonthly?.gamechanger?.targetDate || '',
+                          whyWin: currentMonthly?.gamechanger?.whyWin || '',
+                          challenges: currentMonthly?.gamechanger?.challenges || '',
+                          subtasks: currentMonthly?.gamechanger?.subtasks || [],
+                        },
+                      };
+                      setMetadata((prev) => ({ ...prev, ...updatedMeta }));
+                      saveCurrentLedger(updatedMeta);
+                    }
+                  : undefined
+              }
+            />
+          )}
 
           {/* HORIZON VIEW 1: COMPASS & ANNUAL ROADMAP */}
           {ledgerHorizon === 'compass' && (

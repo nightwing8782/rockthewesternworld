@@ -389,45 +389,7 @@ export default function DailyLedgerView({
 
   return (
     <div className="space-y-6">
-      {/* 1. TOP NORTH STAR INHERITANCE BANNER */}
-      {(parentGamechangerTitle || parentWeekFocus) && (
-        <div className="bg-gradient-to-r from-amber-50/90 via-[#FAF8F5] to-amber-50/90 border border-amber-200/80 rounded-xl p-4 shadow-2xs space-y-2">
-          <div className="flex items-center gap-1.5 text-[10px] font-display font-black uppercase tracking-[0.2em] text-[#B45309]">
-            <Compass className="w-3.5 h-3.5 text-[#B45309]" />
-            <span>INHERITED NORTH STAR · TEMPORAL ALIGNMENT</span>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            {parentGamechangerTitle && (
-              <div className="flex items-start gap-2.5">
-                <Target className="w-4 h-4 text-[#B45309] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <span className="text-[9px] font-display uppercase tracking-widest text-[#B45309] font-bold block">
-                    Month GameChanger
-                  </span>
-                  <p className="text-xs font-serif font-semibold text-[#78350F] truncate">
-                    {parentGamechangerTitle}
-                  </p>
-                </div>
-              </div>
-            )}
-            {parentWeekFocus && (
-              <div className="flex items-start gap-2.5">
-                <Sparkles className="w-4 h-4 text-[#1E40AF] shrink-0 mt-0.5" />
-                <div className="min-w-0">
-                  <span className="text-[9px] font-display uppercase tracking-widest text-[#1E40AF] font-bold block">
-                    Week Focus
-                  </span>
-                  <p className="text-xs font-serif font-semibold text-[#1E3A8A] truncate">
-                    {parentWeekFocus}
-                  </p>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 2. DAILY GAMECHANGER MICRO-STEP & MOOD/WORD */}
+      {/* 1. DAILY GAMECHANGER MICRO-STEP & MOOD/WORD */}
       <div className="p-4 sm:p-5 bg-[#F2ECE1] border border-[#DDD5C7] rounded-xl shadow-xs space-y-4 text-[#1C1917]">
         {/* Today's GameChanger Micro-Step */}
         <div className="space-y-1.5">
