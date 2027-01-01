@@ -142,12 +142,7 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
               return timeB - timeA;
             });
 
-            const currentTopSlugs = entries.slice(0, 10).map((e) => e.slug || e.id).join(',');
-            const newTopSlugs = merged.slice(0, 10).map((e) => e.slug || e.id).join(',');
-
-            if (currentTopSlugs !== newTopSlugs || entries.length !== merged.length) {
-              setEntries(merged);
-            }
+            setEntries(merged);
           }
         });
     } catch (e) {}
