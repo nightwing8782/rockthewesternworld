@@ -3,11 +3,15 @@ import Script from 'next/script';
 import { GoogleAnalytics } from '@next/third-parties/google';
 import './globals.css';
 
+const SITE_DESCRIPTION =
+  'Independent newsletter & broadsheet by Dan Billings. Featuring The Room Where It Happens: essays on leaving corporate life, teaching, culture, and AI.';
+
 export const metadata: Metadata = {
   metadataBase: new URL('https://rockthewesternworld.com'),
   title: "Rock The Western World | It's Either Sadness or Euphoria",
-  description: 'An occasional cultural journal, reading log, and essays by Dan Billings.',
+  description: SITE_DESCRIPTION,
   alternates: {
+    canonical: '/',
     types: {
       'application/rss+xml': '/feed.xml',
     },
@@ -37,7 +41,7 @@ export default function RootLayout({
     name: 'Rock The Western World',
     alternateName: "It's Either Sadness or Euphoria",
     url: 'https://rockthewesternworld.com',
-    description: 'An occasional cultural journal, reading log, and essays by Dan Billings.',
+    description: SITE_DESCRIPTION,
     inLanguage: 'en-US',
     publisher: {
       '@type': 'Organization',

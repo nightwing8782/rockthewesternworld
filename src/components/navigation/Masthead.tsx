@@ -74,9 +74,9 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
         {/* Title Block */}
         <div className="text-center py-6 sm:py-8">
           <Link href="/" className="inline-block group">
-            <h1 className="font-display font-black text-2xl sm:text-5xl md:text-6xl text-[#1C1917] tracking-[0.06em] sm:tracking-[0.12em] uppercase transition-colors group-hover:text-[#1E40AF]">
+            <div className="font-display font-black text-2xl sm:text-5xl md:text-6xl text-[#1C1917] tracking-[0.06em] sm:tracking-[0.12em] uppercase transition-colors group-hover:text-[#1E40AF]">
               Rock The Western World
-            </h1>
+            </div>
           </Link>
           <div className="mt-2 text-xs sm:text-sm font-display font-bold tracking-[0.2em] sm:tracking-[0.35em] uppercase text-[#B45309]">
             It's Either Sadness or Euphoria

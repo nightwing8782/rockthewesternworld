@@ -87,9 +87,27 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
     return { title: 'Dispatch Not Found | Rock The Western World' };
   }
 
+  const fullTitle = `${post.title || 'Untitled Entry'} | Rock The Western World`;
+  const description =
+    post.metadata?.deck ||
+    post.metadata?.excerpt ||
+    'An essay from Rock The Western World by Dan Billings.';
+
   return {
-    title: `${post.title || 'Untitled Entry'} | Rock The Western World`,
-    description: post.metadata?.excerpt || post.metadata?.deck || 'A cultural essay from Rock The Western World.',
+    title: fullTitle,
+    description,
+    alternates: {
+      canonical: `/${slug}/`,
+    },
+    openGraph: {
+      type: 'article',
+      title: fullTitle,
+      description,
+      url: `/${slug}/`,
+      publishedTime: post.published_at || post.created_at || undefined,
+      modifiedTime: post.updated_at || undefined,
+      authors: ['Dan Billings'],
+    },
   };
 }
 
