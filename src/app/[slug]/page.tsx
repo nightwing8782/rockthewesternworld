@@ -37,8 +37,10 @@ import { createStaticClient } from '@/lib/supabase/server';
 import { Entry } from '@/types/database';
 import Masthead from '@/components/navigation/Masthead';
 import LiveArticleContent from '@/components/article/LiveArticleContent';
+import IssuePagination, { AdjacentIssueLink } from '@/components/article/IssuePagination';
 import CommentsSection from '@/components/article/CommentsSection';
 import DispatchSignup from '@/components/home/DispatchSignup';
+import { getPublishedEntries } from '@/lib/entries';
 import Link from 'next/link';
 import { ArrowLeft, Star, Book, BookOpen, Music, Radio, ChevronRight, GitFork, Compass, Award, Tag } from 'lucide-react';
 import type { Metadata } from 'next';
@@ -118,6 +120,52 @@ export default async function BlogPostPage({ params }: PageProps) {
   if (!post) notFound();
 
   const { entry_type, title, body_html, metadata, published_at, updated_at } = post;
+
+  // Compute static Previous / Next Issue links (SEO-crawlable in raw HTML, hydrated live on client)
+  let initialPrev: AdjacentIssueLink | null = null;
+  let initialNext: AdjacentIssueLink | null = null;
+  try {
+    const allPublished = await getPublishedEntries();
+    const normalizeCat = (cat?: string | null) => {
+      const c = (cat || '').trim().toLowerCase();
+      return c === 'field notes in education' ? 'the room where it happens' : c;
+    };
+    const toLink = (e: Entry): AdjacentIssueLink => ({
+      slug: e.slug || e.id,
+      title: e.title || 'Untitled Issue',
+      issueNumber: typeof e.metadata?.issue_number === 'number' ? e.metadata.issue_number : null,
+    });
+
+    if (typeof metadata.issue_number === 'number') {
+      const numbered = allPublished
+        .filter((e) => typeof e.metadata?.issue_number === 'number' && Boolean(e.slug))
+        .sort((a, b) => {
+          const diff = (a.metadata.issue_number as number) - (b.metadata.issue_number as number);
+          if (diff !== 0) return diff;
+          return (
+            (new Date(a.published_at || a.created_at || 0).getTime() || 0) -
+            (new Date(b.published_at || b.created_at || 0).getTime() || 0)
+          );
+        });
+      const idx = numbered.findIndex((e) => e.slug === slug);
+      if (idx > 0) initialPrev = toLink(numbered[idx - 1]);
+      if (idx !== -1 && idx < numbered.length - 1) initialNext = toLink(numbered[idx + 1]);
+    } else if (metadata.category) {
+      const targetCat = normalizeCat(metadata.category);
+      const sameCat = allPublished
+        .filter((e) => Boolean(e.slug) && normalizeCat(e.metadata?.category) === targetCat)
+        .sort(
+          (a, b) =>
+            (new Date(a.published_at || a.created_at || 0).getTime() || 0) -
+            (new Date(b.published_at || b.created_at || 0).getTime() || 0)
+        );
+      const idx = sameCat.findIndex((e) => e.slug === slug);
+      if (idx > 0) initialPrev = toLink(sameCat[idx - 1]);
+      if (idx !== -1 && idx < sameCat.length - 1) initialNext = toLink(sameCat[idx + 1]);
+    }
+  } catch {
+    // Non-blocking: IssuePagination also hydrates live from Supabase
+  }
 
   let jsonLd: Record<string, any> = {};
   const siteUrl = 'https://rockthewesternworld.com';
@@ -692,6 +740,15 @@ export default async function BlogPostPage({ params }: PageProps) {
             ◆ ◆ ◆
           </div>
         </div>
+
+        {/* Previous / Next Issue Navigation */}
+        <IssuePagination
+          currentSlug={slug}
+          currentIssueNumber={metadata.issue_number ?? null}
+          currentCategory={metadata.category ?? null}
+          initialPrev={initialPrev}
+          initialNext={initialNext}
+        />
 
         {/* End-of-Issue Newsletter Signup CTA */}
         <DispatchSignup variant="inline" source="article" />
