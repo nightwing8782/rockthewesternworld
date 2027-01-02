@@ -58,16 +58,6 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
             >
               <span>🏆 Trophy Room</span>
             </Link>
-
-            <Link
-              href="/journal"
-              data-umami-event="Navigation: Studio"
-              className="flex items-center gap-1.5 text-[#44403C] hover:text-[#1E40AF] transition-colors tracking-[0.15em] uppercase text-xs font-bold"
-              title="Private Studio"
-            >
-              <Lock className="w-3.5 h-3.5 text-[#B45309]" />
-              <span>Studio</span>
-            </Link>
           </div>
         </div>
 
@@ -79,8 +69,11 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
             </div>
           </Link>
           <div className="mt-2 text-xs sm:text-sm font-display font-bold tracking-[0.2em] sm:tracking-[0.35em] uppercase text-[#B45309]">
-            It's Either Sadness or Euphoria
+            It&apos;s Either Sadness or Euphoria
           </div>
+          <p className="mt-1.5 text-xs sm:text-sm font-serif italic text-[#44403C]">
+            By Dan Billings · Work, Teaching, Books &amp; Culture
+          </p>
         </div>
 
         {/* The Three Desks Navigation (Symmetric Separators) */}

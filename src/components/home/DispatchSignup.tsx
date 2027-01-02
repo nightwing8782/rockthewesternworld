@@ -90,26 +90,26 @@ export default function DispatchSignup({
           <div className="lg:col-span-7 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-display font-bold uppercase tracking-[0.22em] text-[#B45309]">
               <Mail className="w-3.5 h-3.5 text-[#1E40AF] shrink-0" />
-              <span>THE DISPATCH NEWSLETTER</span>
+              <span>ROCK THE WESTERN WORLD</span>
               <span className="text-[#9C9589]">◆</span>
-              <span className="text-[#1E40AF]">A NEW CHAPTER IN EDUCATION</span>
+              <span className="text-[#1E40AF]">BIWEEKLY NEWSLETTER</span>
             </div>
 
             <h2 className="font-display font-black text-xl sm:text-2xl lg:text-[26px] text-[#1C1917] leading-snug tracking-tight">
-              {heading || 'Leaving Corporate Life for Education — Full Issues in Your Inbox'}
+              {heading || "After 19 Years in Corporate Life, I'm Starting Over in the Classroom."}
             </h2>
 
             <p className="text-sm sm:text-[15px] font-serif leading-relaxed text-[#3A352F] max-w-2xl">
               {description ||
-                'Dispatches from Dan Billings on trading the corporate ladder for a second act in education — alongside essays on culture, books, comics, records, and public life. Full-text letters, zero noise.'}
+                'Honest letters from Dan Billings on work, teaching, and AI—alongside essays on the books, records, and culture that keep life interesting. Full-text letters in your inbox. Free to join.'}
             </p>
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-xs font-display font-bold uppercase tracking-wider">
               <Link
-                href="/about"
+                href="/never-good-enough/"
                 className="text-[#1E40AF] hover:text-[#1C1917] inline-flex items-center gap-1 transition-colors"
               >
-                <span>About This Chapter</span>
+                <span>Start Here: Issue #1</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
               <Link
@@ -119,10 +119,16 @@ export default function DispatchSignup({
                 The Room Where It Happens
               </Link>
               <Link
+                href="/about"
+                className="text-[#44403C] hover:text-[#1E40AF] transition-colors"
+              >
+                About
+              </Link>
+              <Link
                 href="/archive"
                 className="text-[#44403C] hover:text-[#1E40AF] transition-colors"
               >
-                Browse Archive
+                Archive
               </Link>
             </div>
           </div>
@@ -143,7 +149,7 @@ export default function DispatchSignup({
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Enter your email address..."
                     required
-                    aria-label="Email address for The Dispatch newsletter"
+                    aria-label="Email address for Rock The Western World newsletter"
                     className="flex-1 min-w-0 bg-[#FAF8F5] border border-[#1C1917]/40 px-3.5 py-2.5 text-sm text-[#1C1917] placeholder:text-[#78716C] focus:outline-none focus:ring-1 focus:ring-[#1E40AF] focus:border-[#1E40AF] rounded-none font-serif"
                   />
                   <button
