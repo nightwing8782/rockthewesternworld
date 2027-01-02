@@ -109,7 +109,7 @@ export default function CommentsSection({ slug, title }: CommentsSectionProps) {
           </p>
           <div className="pt-2">
             <a
-              href={`mailto:danbillingsster@gmail.com?subject=${encodeURIComponent(`Response to "${title}"`)}`}
+              href={`mailto:${process.env.NEXT_PUBLIC_REPLY_EMAIL || 'dan@rockthewesternworld.com'}?subject=${encodeURIComponent(`Response to "${title}"`)}`}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#242120] hover:bg-[#3D3835] text-[#FAF8F5] font-sans text-xs font-semibold uppercase tracking-wider rounded-xl transition-all shadow-xs"
             >
               <span>Write a Reply</span>
