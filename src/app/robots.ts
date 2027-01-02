@@ -10,7 +10,7 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: '/',
-        disallow: ['/api/', '/_next/', '/dispatch/', '/journal/'],
+        disallow: ['/api/', '/_next/', '/dispatch/', '/journal/', '/trophy-room/'],
       },
       {
         userAgent: [
@@ -25,7 +25,7 @@ export default function robots(): MetadataRoute.Robots {
           'cohere-ai',
         ],
         allow: '/',
-        disallow: ['/api/', '/_next/', '/dispatch/', '/journal/'],
+        disallow: ['/api/', '/_next/', '/dispatch/', '/journal/', '/trophy-room/'],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,

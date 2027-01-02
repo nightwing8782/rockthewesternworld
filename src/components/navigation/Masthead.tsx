@@ -49,15 +49,6 @@ export default function Masthead({ currentCategory, activeDesk }: MastheadProps)
             >
               Subscribe
             </Link>
-
-            <Link
-              href="/trophy-room"
-              data-umami-event="Navigation: Trophy Room"
-              className="hidden sm:flex items-center gap-1.5 text-[#44403C] hover:text-[#B45309] transition-colors tracking-[0.15em] uppercase text-xs font-bold"
-              title="The Trophy Room (Reading Suite)"
-            >
-              <span>🏆 Trophy Room</span>
-            </Link>
           </div>
         </div>
 

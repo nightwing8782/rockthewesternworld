@@ -36,6 +36,9 @@ export default async function HomePage() {
             <Link href="/feed.xml" className="hover:text-[#1E40AF] transition-colors">
               RSS
             </Link>
+            <Link href="/trophy-room" className="hover:text-[#1E40AF] transition-colors">
+              Trophy Room
+            </Link>
             <Link href="/journal" className="hover:text-[#1E40AF] transition-colors">
               Studio Login
             </Link>

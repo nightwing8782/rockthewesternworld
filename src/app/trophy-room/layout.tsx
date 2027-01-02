@@ -1,4 +1,13 @@
+import type { Metadata } from 'next';
 import React from 'react';
+
+export const metadata: Metadata = {
+  title: 'The Trophy Room | Rock The Western World',
+  robots: {
+    index: false,
+    follow: false,
+  },
+};
 
 export default function TrophyRoomLayout({
   children,
