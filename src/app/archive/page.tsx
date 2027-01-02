@@ -10,6 +10,9 @@ export const metadata: Metadata = {
   title: 'Issue Archive | Rock The Western World',
   description:
     'Browse every published issue, The Room Where It Happens dispatch, cultural essay, and review from Rock The Western World.',
+  alternates: {
+    canonical: '/archive/',
+  },
 };
 
 export default async function ArchivePage() {

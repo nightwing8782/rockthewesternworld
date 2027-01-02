@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
@@ -88,13 +88,33 @@ function BroadsheetCardImage({
   );
 }
 
+function SearchParamsSync({
+  onSync,
+}: {
+  onSync: (category: string | null, desk: string | null) => void;
+}) {
+  const searchParams = useSearchParams();
+  const category = searchParams.get('category');
+  const desk = searchParams.get('desk');
+
+  useEffect(() => {
+    onSync(category, desk);
+  }, [category, desk, onSync]);
+
+  return null;
+}
+
 export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) {
   const [entries, setEntries] = useState<Entry[]>(initialEntries);
   const [leadImageError, setLeadImageError] = useState(false);
   const [leadImageIsPortrait, setLeadImageIsPortrait] = useState(false);
-  const searchParams = useSearchParams();
-  const selectedCategory = searchParams.get('category');
-  const selectedDesk = searchParams.get('desk');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [selectedDesk, setSelectedDesk] = useState<string | null>(null);
+
+  const handleSyncParams = useCallback((category: string | null, desk: string | null) => {
+    setSelectedCategory(category);
+    setSelectedDesk(desk);
+  }, []);
 
   useEffect(() => {
     try {
@@ -212,6 +232,9 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
 
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-8 lg:px-12 py-8 w-full flex-1">
+      <Suspense fallback={null}>
+        <SearchParamsSync onSync={handleSyncParams} />
+      </Suspense>
       {/* FILTER ACTIVE VIEW */}
       {(selectedCategory || selectedDesk) ? (
         <section className="space-y-8">
@@ -355,9 +378,9 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
                     data-umami-event-slug={leadFeature.slug}
                     className="group block mb-4"
                   >
-                    <h2 className="font-display font-bold text-2xl sm:text-4xl lg:text-[42px] text-[#1C1917] leading-[1.15] tracking-tight group-hover:text-[#1E40AF] transition-colors">
+                    <h1 className="font-display font-bold text-2xl sm:text-4xl lg:text-[42px] text-[#1C1917] leading-[1.15] tracking-tight group-hover:text-[#1E40AF] transition-colors">
                       {leadFeature.title}
-                    </h2>
+                    </h1>
                     {leadFeature.metadata?.deck && leadFeature.metadata.deck !== leadFeature.metadata.excerpt && (
                       <p className="font-serif italic text-base sm:text-lg text-[#44403C] mt-2.5 leading-snug">
                         {leadFeature.metadata.deck}

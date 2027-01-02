@@ -11,7 +11,6 @@ export const metadata: Metadata = {
   title: "Rock The Western World | It's Either Sadness or Euphoria",
   description: SITE_DESCRIPTION,
   alternates: {
-    canonical: '/',
     types: {
       'application/rss+xml': '/feed.xml',
     },
@@ -53,8 +52,8 @@ export default function RootLayout({
         '@type': 'ImageObject',
         url: 'https://rockthewesternworld.com/favicon.svg',
         contentUrl: 'https://rockthewesternworld.com/favicon.svg',
-        license: 'https://rockthewesternworld.com/copyright',
-        acquireLicensePage: 'https://rockthewesternworld.com/copyright',
+        license: 'https://rockthewesternworld.com/copyright/',
+        acquireLicensePage: 'https://rockthewesternworld.com/copyright/',
         copyrightNotice: `© ${currentYear} Dan Billings. All rights reserved.`,
       },
     },

@@ -8,6 +8,9 @@ export const metadata: Metadata = {
   title: 'About | Rock The Western World',
   description:
     'About Rock The Western World — Dan Billings’ newsletter and broadsheet chronicling the career transition from corporate life to education alongside cultural criticism, books, and civic essays.',
+  alternates: {
+    canonical: '/about/',
+  },
 };
 
 export default function AboutPage() {

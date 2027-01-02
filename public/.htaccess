@@ -35,6 +35,10 @@ ErrorDocument 404 /404.html
   RewriteEngine On
   RewriteBase /
 
+  # 0. Canonical apex domain: 301 redirect www -> non-www (preserves path & query string)
+  RewriteCond %{HTTP_HOST} ^www\.rockthewesternworld\.com$ [NC]
+  RewriteRule ^(.*)$ https://rockthewesternworld.com/$1 [R=301,L]
+
   # 1. Directly serve existing physical files and directories
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d

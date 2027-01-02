@@ -121,20 +121,37 @@ export default async function BlogPostPage({ params }: PageProps) {
 
   let jsonLd: Record<string, any> = {};
   const siteUrl = 'https://rockthewesternworld.com';
-  const defaultLicenseUrl = `${siteUrl}/copyright`;
+  const defaultLicenseUrl = `${siteUrl}/copyright/`;
   const currentYear = new Date().getFullYear();
   const postUrl = `${siteUrl}/${slug}`;
 
-  const toAbsoluteHttpUrl = (value?: string | null): string | undefined => {
+  const TRACKING_PARAMS = [
+    'utm_source',
+    'utm_medium',
+    'utm_campaign',
+    'utm_term',
+    'utm_content',
+    'fbclid',
+    'gclid',
+    'ref',
+    'mc_cid',
+    'mc_eid',
+  ];
+
+  const toAbsoluteHttpUrl = (value?: string | null, stripTracking = false): string | undefined => {
     if (!value || typeof value !== 'string') return undefined;
     const trimmed = value.trim();
     if (!trimmed) return undefined;
-    if (trimmed.startsWith('/')) {
-      return `${siteUrl}${trimmed}`;
+    let candidate = trimmed;
+    if (candidate.startsWith('/')) {
+      candidate = `${siteUrl}${candidate}`;
     }
     try {
-      const parsed = new URL(trimmed);
+      const parsed = new URL(candidate);
       if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        if (stripTracking) {
+          TRACKING_PARAMS.forEach((p) => parsed.searchParams.delete(p));
+        }
         return parsed.toString();
       }
     } catch {
@@ -143,8 +160,25 @@ export default async function BlogPostPage({ params }: PageProps) {
     return undefined;
   };
 
+  const isPlaceholderCreator = (name?: string | null): boolean => {
+    if (!name) return true;
+    const n = name.trim().toLowerCase();
+    if (!n) return true;
+    return [
+      'public domain / open access',
+      'public domain',
+      'open access',
+      'unknown',
+      'unknown artist',
+      'community contributed',
+      'classical collection',
+      'wikimedia commons',
+      'creative commons',
+    ].includes(n);
+  };
+
   const resolveLicenseUrl = (rawLicense?: string | null): string => {
-    const directUrl = toAbsoluteHttpUrl(rawLicense);
+    const directUrl = toAbsoluteHttpUrl(rawLicense, true);
     if (directUrl) return directUrl;
     if (rawLicense && typeof rawLicense === 'string') {
       const normalized = rawLicense.trim().toLowerCase();
@@ -195,13 +229,22 @@ export default async function BlogPostPage({ params }: PageProps) {
       ? toAbsoluteHttpUrl(rawHeroUrl)
       : undefined;
 
-  const creditCreator = metadata.credit_creator?.trim();
+  const rawCreator = metadata.credit_creator?.trim();
+  const verifiedCreator = !isPlaceholderCreator(rawCreator) ? rawCreator : undefined;
   const creditLicenseLabel = metadata.credit_license?.trim();
-  const heroCopyrightNotice = creditCreator
-    ? creditLicenseLabel && !/author provided/i.test(creditLicenseLabel)
-      ? `© ${creditCreator} (${creditLicenseLabel})`
-      : `© ${currentYear} ${creditCreator}`
-    : `© ${currentYear} Dan Billings. All rights reserved.`;
+  const lowerLicense = (creditLicenseLabel || '').toLowerCase();
+
+  let heroCopyrightNotice = `© ${currentYear} Dan Billings. All rights reserved.`;
+  if (verifiedCreator) {
+    heroCopyrightNotice =
+      creditLicenseLabel && !/author provided/i.test(creditLicenseLabel)
+        ? `© ${verifiedCreator} (${creditLicenseLabel})`
+        : `© ${currentYear} ${verifiedCreator}`;
+  } else if (lowerLicense.includes('public domain') || lowerLicense.includes('cc0')) {
+    heroCopyrightNotice = 'Public Domain / Open Access. See license URL for details.';
+  } else if (lowerLicense.includes('creative commons') || lowerLicense.includes('cc ')) {
+    heroCopyrightNotice = `${creditLicenseLabel} — see license URL for details.`;
+  }
 
   const imageObject = heroUrl
     ? {
@@ -209,17 +252,17 @@ export default async function BlogPostPage({ params }: PageProps) {
         url: heroUrl,
         contentUrl: heroUrl,
         caption: metadata.credit_title || metadata.imageCaption || title,
-        creator: creditCreator ? { '@type': 'Person', name: creditCreator } : undefined,
+        creator: verifiedCreator ? { '@type': 'Person', name: verifiedCreator } : undefined,
         creditText: [
           metadata.credit_title || title,
-          creditCreator ? `by ${creditCreator}` : null,
+          verifiedCreator ? `by ${verifiedCreator}` : null,
           metadata.credit_source ? `via ${metadata.credit_source}` : null,
         ]
           .filter(Boolean)
           .join(' '),
         copyrightNotice: heroCopyrightNotice,
         license: resolveLicenseUrl(creditLicenseLabel),
-        acquireLicensePage: toAbsoluteHttpUrl(metadata.credit_source_url) || defaultLicenseUrl,
+        acquireLicensePage: toAbsoluteHttpUrl(metadata.credit_source_url, true) || defaultLicenseUrl,
       }
     : undefined;
 

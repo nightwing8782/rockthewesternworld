@@ -34,7 +34,7 @@ export function normalizeImageUrl(rawUrl: string): string {
   // 3. Remove common marketing and social tracking query params
   try {
     const parsed = new URL(url);
-    const paramsToRemove = ['utm_source', 'utm_medium', 'utm_campaign', 'fbclid', 'gclid'];
+    const paramsToRemove = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid', 'gclid'];
     paramsToRemove.forEach((p) => parsed.searchParams.delete(p));
     return parsed.toString();
   } catch {
@@ -71,24 +71,21 @@ export function inferImageMetadataFromUrl(url: string): {
       .join(' ');
 
     let source = 'Web Import';
-    let creator = 'Unknown Artist';
+    let creator = '';
     let license = 'Author Provided / Fair Use';
 
     if (hostname.includes('wikimedia.org') || hostname.includes('wikipedia.org')) {
       source = 'Wikimedia Commons';
-      creator = 'Public Domain / Open Access';
       license = 'Creative Commons / Public Domain';
     } else if (hostname.includes('wikia') || hostname.includes('fandom')) {
       const wikiName = segments[0] || 'Community';
       source = `${wikiName.charAt(0).toUpperCase() + wikiName.slice(1)} Wiki`;
-      creator = 'Community Contributed';
       license = 'Fair Use Archival Citation';
     } else if (hostname.includes('unsplash.com')) {
       source = 'Unsplash Archive';
       license = 'Unsplash License';
     } else if (hostname.includes('metmuseum.org')) {
       source = 'The Metropolitan Museum of Art';
-      creator = 'Classical Collection';
       license = 'Open Access (CC0)';
     } else {
       source = hostname.replace(/^www\./, '');
@@ -104,7 +101,7 @@ export function inferImageMetadataFromUrl(url: string): {
     return {
       suggestedTitle: 'Editorial Illustration',
       suggestedSource: 'Web Archive',
-      suggestedCreator: 'Unknown',
+      suggestedCreator: '',
       suggestedLicense: 'Author Provided',
     };
   }

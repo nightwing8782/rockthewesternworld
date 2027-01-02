@@ -7,6 +7,9 @@ export const metadata: Metadata = {
   title: 'Subscribe | Rock The Western World',
   description:
     'Subscribe to Rock The Western World — full-text essays from Dan Billings on leaving corporate life for public education, work in the age of AI, books, and culture.',
+  alternates: {
+    canonical: '/subscribe/',
+  },
 };
 
 export default function SubscribePage() {
