@@ -121,7 +121,47 @@ export default async function BlogPostPage({ params }: PageProps) {
 
   let jsonLd: Record<string, any> = {};
   const siteUrl = 'https://rockthewesternworld.com';
+  const defaultLicenseUrl = `${siteUrl}/copyright`;
+  const currentYear = new Date().getFullYear();
   const postUrl = `${siteUrl}/${slug}`;
+
+  const toAbsoluteHttpUrl = (value?: string | null): string | undefined => {
+    if (!value || typeof value !== 'string') return undefined;
+    const trimmed = value.trim();
+    if (!trimmed) return undefined;
+    if (trimmed.startsWith('/')) {
+      return `${siteUrl}${trimmed}`;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.toString();
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  };
+
+  const resolveLicenseUrl = (rawLicense?: string | null): string => {
+    const directUrl = toAbsoluteHttpUrl(rawLicense);
+    if (directUrl) return directUrl;
+    if (rawLicense && typeof rawLicense === 'string') {
+      const normalized = rawLicense.trim().toLowerCase();
+      if (normalized.includes('cc0') || normalized.includes('cc zero')) {
+        return 'https://creativecommons.org/publicdomain/zero/1.0/';
+      }
+      if (normalized.includes('public domain')) {
+        return 'https://creativecommons.org/publicdomain/mark/1.0/';
+      }
+      const ccMatch = normalized.match(/cc[\s-]+(by(?:-[a-z]{2})*)\s+(\d\.\d)/i);
+      if (ccMatch) {
+        return `https://creativecommons.org/licenses/${ccMatch[1].toLowerCase()}/${ccMatch[2]}/`;
+      }
+    }
+    return defaultLicenseUrl;
+  };
+
   const authorObj = {
     '@type': 'Person',
     name: metadata.author || 'Dan Billings',
@@ -136,6 +176,10 @@ export default async function BlogPostPage({ params }: PageProps) {
     logo: {
       '@type': 'ImageObject',
       url: `${siteUrl}/favicon.svg`,
+      contentUrl: `${siteUrl}/favicon.svg`,
+      license: defaultLicenseUrl,
+      acquireLicensePage: defaultLicenseUrl,
+      copyrightNotice: `© ${currentYear} Dan Billings. All rights reserved.`,
     },
   };
 
@@ -146,20 +190,38 @@ export default async function BlogPostPage({ params }: PageProps) {
   };
 
   const rawHeroUrl = metadata.cover_image_url || metadata.coverUrl;
-  const heroUrl = rawHeroUrl && !rawHeroUrl.includes('rockthewesternworld.com/wp-content/uploads/') ? rawHeroUrl : undefined;
-  const imageObject = heroUrl ? {
-    '@type': 'ImageObject',
-    url: heroUrl,
-    caption: metadata.credit_title || metadata.imageCaption || title,
-    creator: metadata.credit_creator ? { '@type': 'Person', name: metadata.credit_creator } : undefined,
-    creditText: [
-      metadata.credit_title || title,
-      metadata.credit_creator ? `by ${metadata.credit_creator}` : null,
-      metadata.credit_source ? `via ${metadata.credit_source}` : null,
-    ].filter(Boolean).join(' '),
-    license: metadata.credit_license || undefined,
-    acquireLicensePage: metadata.credit_source_url || undefined,
-  } : undefined;
+  const heroUrl =
+    rawHeroUrl && !rawHeroUrl.includes('rockthewesternworld.com/wp-content/uploads/')
+      ? toAbsoluteHttpUrl(rawHeroUrl)
+      : undefined;
+
+  const creditCreator = metadata.credit_creator?.trim();
+  const creditLicenseLabel = metadata.credit_license?.trim();
+  const heroCopyrightNotice = creditCreator
+    ? creditLicenseLabel && !/author provided/i.test(creditLicenseLabel)
+      ? `© ${creditCreator} (${creditLicenseLabel})`
+      : `© ${currentYear} ${creditCreator}`
+    : `© ${currentYear} Dan Billings. All rights reserved.`;
+
+  const imageObject = heroUrl
+    ? {
+        '@type': 'ImageObject',
+        url: heroUrl,
+        contentUrl: heroUrl,
+        caption: metadata.credit_title || metadata.imageCaption || title,
+        creator: creditCreator ? { '@type': 'Person', name: creditCreator } : undefined,
+        creditText: [
+          metadata.credit_title || title,
+          creditCreator ? `by ${creditCreator}` : null,
+          metadata.credit_source ? `via ${metadata.credit_source}` : null,
+        ]
+          .filter(Boolean)
+          .join(' '),
+        copyrightNotice: heroCopyrightNotice,
+        license: resolveLicenseUrl(creditLicenseLabel),
+        acquireLicensePage: toAbsoluteHttpUrl(metadata.credit_source_url) || defaultLicenseUrl,
+      }
+    : undefined;
 
   const commonProps = {
     '@context': 'https://schema.org',

@@ -35,6 +35,8 @@ export default function RootLayout({
   const umamiScriptUrl = process.env.NEXT_PUBLIC_UMAMI_SCRIPT_URL || 'https://cloud.umami.is/script.js';
   const umamiDomains = process.env.NEXT_PUBLIC_UMAMI_DOMAINS || 'rockthewesternworld.com';
 
+  const currentYear = new Date().getFullYear();
+
   const rootJsonLd = {
     '@context': 'https://schema.org',
     '@type': 'Periodical',
@@ -50,6 +52,10 @@ export default function RootLayout({
       logo: {
         '@type': 'ImageObject',
         url: 'https://rockthewesternworld.com/favicon.svg',
+        contentUrl: 'https://rockthewesternworld.com/favicon.svg',
+        license: 'https://rockthewesternworld.com/copyright',
+        acquireLicensePage: 'https://rockthewesternworld.com/copyright',
+        copyrightNotice: `© ${currentYear} Dan Billings. All rights reserved.`,
       },
     },
     author: {
