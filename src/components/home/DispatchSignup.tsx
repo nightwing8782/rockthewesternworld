@@ -49,7 +49,7 @@ export default function DispatchSignup({
       } else if (res.welcomeSent) {
         setSuccessMessage('You’re subscribed! A welcome letter is on its way to your inbox.');
       } else {
-        setSuccessMessage('You have been added to The Dispatch. Thank you for subscribing.');
+        setSuccessMessage("You're subscribed to Rock The Western World. Thank you for reading.");
       }
       setEmail('');
       setHoneypot('');

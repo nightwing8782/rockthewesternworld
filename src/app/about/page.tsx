@@ -108,8 +108,8 @@ export default function AboutPage() {
         <DispatchSignup
           variant="inline"
           source="about"
-          heading="Join The Dispatch"
-          description="Read every issue in full right in your inbox. Free forever, independent of social algorithms, and one-click unsubscribe anytime."
+          heading="Subscribe to Rock The Western World"
+          description="Read every issue in full right in your inbox. Free to join, independent of social algorithms, and one-click unsubscribe anytime."
         />
 
         {/* Quick Links */}

@@ -44,7 +44,7 @@ export default function SubscribePage() {
           <div className="text-center space-y-3">
             <div className="inline-flex items-center gap-2 px-3 py-1 bg-[#1C1917] text-[#D4AF37] text-[10px] font-display font-bold uppercase tracking-[0.24em]">
               <span>◆</span>
-              <span>THE DISPATCH · LEXINGTON, KY</span>
+              <span>ROCK THE WESTERN WORLD · LEXINGTON, KY</span>
               <span>◆</span>
             </div>
 

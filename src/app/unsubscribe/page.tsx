@@ -126,7 +126,7 @@ function UnsubscribeContent() {
             ) : (
               'Your subscription is active again on '
             )}
-            <strong>The Dispatch</strong>. You&rsquo;ll receive the next issue in your inbox.
+            <strong>Rock The Western World</strong>. You&rsquo;ll receive the next issue in your inbox.
           </p>
         </div>
       )}
