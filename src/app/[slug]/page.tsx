@@ -177,20 +177,23 @@ export default async function BlogPostPage({ params }: PageProps) {
     ].includes(n);
   };
 
-  const resolveLicenseUrl = (rawLicense?: string | null): string => {
-    const directUrl = toAbsoluteHttpUrl(rawLicense, true);
-    if (directUrl) return directUrl;
-    if (rawLicense && typeof rawLicense === 'string') {
-      const normalized = rawLicense.trim().toLowerCase();
+  const resolveLicenseUrl = (candidates: Array<string | null | undefined>): string => {
+    for (const raw of candidates) {
+      const directUrl = toAbsoluteHttpUrl(raw, true);
+      if (directUrl) return directUrl;
+    }
+    for (const raw of candidates) {
+      if (!raw || typeof raw !== 'string') continue;
+      const normalized = raw.trim().toLowerCase();
       if (normalized.includes('cc0') || normalized.includes('cc zero')) {
         return 'https://creativecommons.org/publicdomain/zero/1.0/';
-      }
-      if (normalized.includes('public domain')) {
-        return 'https://creativecommons.org/publicdomain/mark/1.0/';
       }
       const ccMatch = normalized.match(/cc[\s-]+(by(?:-[a-z]{2})*)\s+(\d\.\d)/i);
       if (ccMatch) {
         return `https://creativecommons.org/licenses/${ccMatch[1].toLowerCase()}/${ccMatch[2]}/`;
+      }
+      if (normalized.includes('public domain')) {
+        return 'https://creativecommons.org/publicdomain/mark/1.0/';
       }
     }
     return defaultLicenseUrl;
@@ -232,18 +235,40 @@ export default async function BlogPostPage({ params }: PageProps) {
   const rawCreator = metadata.credit_creator?.trim();
   const verifiedCreator = !isPlaceholderCreator(rawCreator) ? rawCreator : undefined;
   const creditLicenseLabel = metadata.credit_license?.trim();
-  const lowerLicense = (creditLicenseLabel || '').toLowerCase();
+  const combinedAttribution = [
+    creditLicenseLabel,
+    rawCreator,
+    metadata.imageCaption,
+    metadata.credit_title,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  const resolvedHeroLicenseUrl = resolveLicenseUrl([
+    creditLicenseLabel,
+    rawCreator,
+    metadata.imageCaption,
+    metadata.credit_title,
+  ]);
 
   let heroCopyrightNotice = `© ${currentYear} Dan Billings. All rights reserved.`;
   if (verifiedCreator) {
+    const creatorHasLicense = /\bcc[\s-]|creative commons|public domain/i.test(verifiedCreator);
     heroCopyrightNotice =
-      creditLicenseLabel && !/author provided/i.test(creditLicenseLabel)
-        ? `© ${verifiedCreator} (${creditLicenseLabel})`
-        : `© ${currentYear} ${verifiedCreator}`;
-  } else if (lowerLicense.includes('public domain') || lowerLicense.includes('cc0')) {
-    heroCopyrightNotice = 'Public Domain / Open Access. See license URL for details.';
-  } else if (lowerLicense.includes('creative commons') || lowerLicense.includes('cc ')) {
-    heroCopyrightNotice = `${creditLicenseLabel} — see license URL for details.`;
+      creatorHasLicense || !creditLicenseLabel || /author provided/i.test(creditLicenseLabel)
+        ? `© ${verifiedCreator}`
+        : `© ${verifiedCreator} (${creditLicenseLabel})`;
+  } else if (
+    combinedAttribution.includes('public domain') ||
+    combinedAttribution.includes('cc0')
+  ) {
+    heroCopyrightNotice = 'Public domain.';
+  } else if (
+    combinedAttribution.includes('creative commons') ||
+    /\bcc[\s-]+by/i.test(combinedAttribution)
+  ) {
+    heroCopyrightNotice = creditLicenseLabel || 'Creative Commons licensed.';
   }
 
   const imageObject = heroUrl
@@ -261,7 +286,7 @@ export default async function BlogPostPage({ params }: PageProps) {
           .filter(Boolean)
           .join(' '),
         copyrightNotice: heroCopyrightNotice,
-        license: resolveLicenseUrl(creditLicenseLabel),
+        license: resolvedHeroLicenseUrl,
         acquireLicensePage: toAbsoluteHttpUrl(metadata.credit_source_url, true) || defaultLicenseUrl,
       }
     : undefined;

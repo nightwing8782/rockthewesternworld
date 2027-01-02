@@ -142,21 +142,12 @@ const FEED_MIME_TYPES = new Set([
 ]);
 
 async function fetchViaProxy(
-  targetUrl: string,
-  timeoutMs = 9000
+  _targetUrl: string,
+  _timeoutMs = 9000
 ): Promise<string | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
-    const res = await fetch(proxyUrl, { signal: controller.signal });
-    if (!res.ok) return null;
-    return await res.text();
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  // Public third-party CORS proxies are disabled for security/CSP hygiene;
+  // feed fetching is handled server-side by the dispatch-fetch Supabase Edge Function.
+  return null;
 }
 
 function extractFeedAndTitleFromHtml(

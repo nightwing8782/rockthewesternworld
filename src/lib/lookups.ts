@@ -274,41 +274,7 @@ export async function lookupComics(query: string) {
     console.warn('Open Library comic lookup error:', e);
   }
 
-  // B. Secondary: Attempt Comic Vine via Proxy (if proxy succeeds)
-  try {
-    const apiKey = '19536a6ffbf466470d0146dd18640f8a2601629a';
-    const targetUrl = `https://comicvine.gamespot.com/api/volumes/?api_key=${apiKey}&format=json&filter=name:${encodeURIComponent(cleanQ)}&field_list=id,name,publisher,start_year,count_of_issues,image&limit=6`;
-    const proxyUrl = `https://api.allorigins.win/get?url=${encodeURIComponent(targetUrl)}`;
-
-    const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(3500) });
-    if (res.ok) {
-      const data = await res.json();
-      const parsed = typeof data.contents === 'string' ? JSON.parse(data.contents) : data.contents;
-      const items = parsed?.results || [];
-
-      items.forEach((item: any) => {
-        const name = item.name || 'Untitled Comic';
-        const key = name.toLowerCase();
-        const cover = item.image?.medium_url || item.image?.small_url || item.image?.super_url || null;
-        if (!seenTitles.has(key)) {
-          seenTitles.add(key);
-          results.unshift({
-            id: String(item.id),
-            series: name,
-            title: name,
-            publisher: item.publisher?.name || 'Independent / Creator-Owned',
-            year: item.start_year ? parseInt(item.start_year, 10) : undefined,
-            issue_count: item.count_of_issues,
-            comic_vine_id: item.id,
-            cover_image_url: cover,
-            coverUrl: cover,
-          });
-        }
-      });
-    }
-  } catch (cvErr) {
-    // Non-blocking: Open Library results are already captured
-  }
+  // Open Library provides direct CORS-safe comic metadata without third-party CORS proxies.
 
   if (results.length > 0) {
     comicCache.set(cacheKey, results);

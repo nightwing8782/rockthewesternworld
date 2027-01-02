@@ -1,8 +1,7 @@
 'use client';
 
-import { useState, useEffect, useMemo, useCallback, Suspense } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { Entry } from '@/types/database';
 import DispatchSignup from '@/components/home/DispatchSignup';
@@ -88,22 +87,6 @@ function BroadsheetCardImage({
   );
 }
 
-function SearchParamsSync({
-  onSync,
-}: {
-  onSync: (category: string | null, desk: string | null) => void;
-}) {
-  const searchParams = useSearchParams();
-  const category = searchParams.get('category');
-  const desk = searchParams.get('desk');
-
-  useEffect(() => {
-    onSync(category, desk);
-  }, [category, desk, onSync]);
-
-  return null;
-}
-
 export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) {
   const [entries, setEntries] = useState<Entry[]>(initialEntries);
   const [leadImageError, setLeadImageError] = useState(false);
@@ -111,10 +94,26 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedDesk, setSelectedDesk] = useState<string | null>(null);
 
-  const handleSyncParams = useCallback((category: string | null, desk: string | null) => {
-    setSelectedCategory(category);
-    setSelectedDesk(desk);
+  const syncFromWindowLocation = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    setSelectedCategory(params.get('category'));
+    setSelectedDesk(params.get('desk'));
   }, []);
+
+  useEffect(() => {
+    syncFromWindowLocation();
+    const handlePopState = () => syncFromWindowLocation();
+    const handleClick = () => {
+      window.setTimeout(syncFromWindowLocation, 0);
+    };
+    window.addEventListener('popstate', handlePopState);
+    document.addEventListener('click', handleClick);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      document.removeEventListener('click', handleClick);
+    };
+  }, [syncFromWindowLocation]);
 
   useEffect(() => {
     try {
@@ -232,9 +231,6 @@ export default function BroadsheetFeed({ initialEntries }: BroadsheetFeedProps) 
 
   return (
     <main className="max-w-6xl mx-auto px-4 sm:px-8 lg:px-12 py-8 w-full flex-1">
-      <Suspense fallback={null}>
-        <SearchParamsSync onSync={handleSyncParams} />
-      </Suspense>
       {/* FILTER ACTIVE VIEW */}
       {(selectedCategory || selectedDesk) ? (
         <section className="space-y-8">
